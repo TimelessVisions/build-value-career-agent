@@ -26,9 +26,10 @@ form?.addEventListener("submit", event => {
     const result = buildDirection(Object.fromEntries(new FormData(form)));
     document.querySelector("#output-concept").textContent = result.concept;
     for (const [key, value] of Object.entries(result)) document.querySelector(`[data-output="${key}"]`)?.replaceChildren(value);
-    document.querySelector("#direction-output").hidden = false;
+    const output = document.querySelector("#direction-output");
+    output.hidden = false;
     error.textContent = "";
-    document.querySelector("#direction-output").scrollIntoView({ behavior: "smooth", block: "center" });
+    output.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
   } catch (problem) {
     error.textContent = problem.message;
   }
