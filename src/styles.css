@@ -1,5 +1,3 @@
-@import "tailwindcss";
-
 :root {
   --ink: #11100e;
   --paper: #f2efe6;
@@ -189,6 +187,29 @@ p, h1, h2, h3 { margin: 0; }
 .proofBody li { padding: 7px 10px; border: 1px solid rgba(242,239,230,.28); border-radius: 99px; color: var(--paper); font: 700 10px/1 "Courier New", monospace; text-transform: uppercase; }
 .proofArrow { font-size: 34px; text-align: right; }
 
+.lab { padding: 120px 34px; background: var(--orange); display: grid; grid-template-columns: 1fr 1fr; gap: 7vw; }
+.labIntro h2 { margin-top: 38px; max-width: 720px; font-size: clamp(48px, 6vw, 92px); line-height: .9; letter-spacing: -.065em; text-transform: uppercase; }
+.labIntro > p:last-child { margin-top: 34px; max-width: 580px; font-size: 18px; line-height: 1.5; }
+.directionForm, .directionOutput { background: var(--ink); color: var(--paper); padding: 28px; }
+.directionForm label { display: grid; gap: 9px; font: 700 11px/1.2 "Courier New", monospace; text-transform: uppercase; letter-spacing: .11em; }
+.directionForm textarea, .directionForm select { width: 100%; border: 1px solid rgba(242,239,230,.32); border-radius: 0; background: transparent; color: var(--paper); padding: 14px; font: inherit; font-size: 16px; line-height: 1.45; }
+.directionForm textarea { resize: vertical; min-height: 116px; }
+.directionForm select { margin-top: 9px; color-scheme: dark; }
+.directionForm textarea:focus, .directionForm select:focus { outline: 2px solid var(--acid); outline-offset: 2px; }
+.formRow { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; }
+.directionForm button { width: 100%; margin-top: 18px; padding: 17px; border: 0; background: var(--acid); color: var(--ink); font-weight: 800; text-transform: uppercase; cursor: pointer; display: flex; justify-content: space-between; }
+.directionForm button:hover, .directionForm button:focus-visible { background: var(--paper); }
+.formError { min-height: 1.2em; margin-top: 12px; color: var(--orange); font-size: 13px; }
+.directionOutput { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); margin-top: -3vw; }
+.directionOutput[hidden] { display: none; }
+.outputHead { grid-column: 1 / -1; padding-bottom: 30px; border-bottom: 1px solid rgba(242,239,230,.3); }
+.outputHead h3 { margin-top: 14px; max-width: 1000px; color: var(--acid); font-size: clamp(28px, 4vw, 58px); line-height: 1; letter-spacing: -.045em; }
+.directionOutput article { padding: 26px 22px 10px 0; border-right: 1px solid rgba(242,239,230,.22); }
+.directionOutput article + article { padding-left: 22px; }
+.directionOutput article:last-child { border-right: 0; }
+.directionOutput article span { color: var(--orange); font: 700 10px/1 "Courier New", monospace; text-transform: uppercase; letter-spacing: .1em; }
+.directionOutput article p { margin-top: 28px; color: var(--muted); line-height: 1.5; }
+
 .system { padding: 130px 34px; display: grid; grid-template-columns: 1fr 1fr; gap: 10vw; }
 .systemCopy h2 { margin-top: 38px; font-size: clamp(45px, 5.8vw, 84px); line-height: .94; letter-spacing: -.06em; text-transform: uppercase; }
 .systemCopy > p:last-child { margin-top: 38px; max-width: 570px; font-size: 20px; line-height: 1.5; color: #57534b; }
@@ -222,7 +243,7 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding: 22px
   .intro { max-width: 70%; font-size: 17px; }
   .roundLink { width: 76px; height: 76px; flex-basis: 76px; }
   .soundStage { width: 70vw; right: -10vw; bottom: 28%; }
-  .manifesto, .signals, .work, .system, .contact { padding-left: 18px; padding-right: 18px; }
+  .manifesto, .signals, .work, .lab, .system, .contact { padding-left: 18px; padding-right: 18px; }
   .manifesto { padding-top: 85px; padding-bottom: 85px; }
   .sectionHead, .inverse, .system { grid-template-columns: 1fr; }
   .sectionHead h2 { margin-top: 28px; }
@@ -233,6 +254,10 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding: 22px
   .proofMeta { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; }
   .proofBody { grid-column: 1; }
   .proofArrow { grid-column: 2; grid-row: 2; }
+  .lab { grid-template-columns: 1fr; gap: 50px; }
+  .directionOutput { grid-template-columns: 1fr; margin-top: 0; }
+  .directionOutput article, .directionOutput article + article { padding: 24px 0; border-right: 0; border-bottom: 1px solid rgba(242,239,230,.22); }
+  .formRow { grid-template-columns: 1fr; }
   .system { gap: 70px; }
   .contact > a { margin-top: 70px; font-size: 15px; }
   footer { padding: 18px; flex-direction: column; }
