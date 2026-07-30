@@ -1,0 +1,10 @@
+{
+  "name": "george-ai-creative",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "npm run build"
+  }
+}
