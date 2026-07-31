@@ -10,6 +10,7 @@ import {
   initialProfile,
   normalizeJob,
   packetFingerprint,
+  proofTheme,
   rankJob,
   scoreJob,
   seedJobs,
@@ -86,6 +87,9 @@ test("normalizes tracking URLs and seeds a reload-safe pipeline", () => {
   assert.throws(() => canonicalizeUrl("javascript:alert(1)"), /HTTPS/i);
   assert.equal(decodePortfolioBrief("not-a-brief"), null);
   assert.equal(normalizeJob({ company: "Example", title: "Designer", url: "https://example.com/job", listed: null }).listed, null);
+  assert.equal(proofTheme("Motion Designer, Paid Social"), "motion");
+  assert.equal(proofTheme("Creative Director, Brand Campaigns"), "brand");
+  assert.equal(proofTheme("Creative Producer, Mobile"), "production");
   const state = createInitialState();
   assert.equal(state.profile.name, "George Garkavyi");
   assert.equal(Object.keys(state.applications).length, seedJobs.length);
