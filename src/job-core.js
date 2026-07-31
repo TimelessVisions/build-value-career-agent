@@ -376,6 +376,16 @@ function isHardGate(job, signal) {
   return /director|head|lead|manager/.test(title) && /team leadership|brand leadership|integrated campaign|vendor|budget|\byears\b/.test(label);
 }
 
+function packetNarrative(title, company, profile, evidence, experience) {
+  const headline = (clean(profile.headline) || title).replace(/[.!?]+$/, "");
+  const lead = clean(experience[0]?.achievement).replace(/[.!?]+$/, "");
+  const facts = evidence.map(item => clean(item.text).replace(/^I\s+/i, "").replace(/[.!?]+$/, "")).filter(Boolean);
+  const proof = [...new Set([lead, ...facts])].filter(Boolean).slice(0, 3);
+  const summary = `${headline}. ${lead ? `${lead}. ` : ""}${facts.length ? `Current verified practice: ${facts.slice(0, 2).join("; ")}. ` : ""}Targeting the ${title} role.`;
+  const coverNote = `I'm applying for the ${title} role at ${company}. Relevant verified evidence: ${proof.length ? proof.join("; ") : "not complete yet"}. Planned proof is clearly labeled, and I am ready to build it.`;
+  return { summary, coverNote };
+}
+
 export function scoreJob(job, profile = initialProfile) {
   const normalized = normalizeJob(job);
   const matched = [];
@@ -427,11 +437,6 @@ export function buildPacket(job, profile = initialProfile) {
   const normalized = normalizeJob(job);
   const fit = scoreJob(normalized, profile);
   const evidence = [...new Map(fit.matched.flatMap(signal => signal.evidence).map(fact => [fact.id, fact])).values()];
-  const capabilities = evidence.map(fact => clean(fact.text).replace(/^I\s+/i, "").replace(/\.$/, ""));
-  const summary = capabilities.length
-    ? `${profile.name}'s saved source facts include: ${capabilities.slice(0, 3).join("; ")}. This packet targets the ${normalized.title} role.`
-    : `${profile.name} needs source facts before this packet can be approved.`;
-  const evidenceSentence = capabilities.length ? capabilities.join("; ") : "No verified source facts yet";
   const roleKeywords = normalized.signals.flatMap(signal => signal.keywords);
   const relevance = value => roleKeywords.reduce((score, keyword) => score + Number(lower(value).includes(keyword)), 0);
   const experience = (profile.experience ?? []).map(item => ({
@@ -444,6 +449,7 @@ export function buildPacket(job, profile = initialProfile) {
     .sort((a, b) => relevance(b.achievement) - relevance(a.achievement));
   const skills = [...new Set((profile.skills ?? []).map(clean).filter(Boolean))]
     .sort((a, b) => relevance(b) - relevance(a));
+  const { summary, coverNote } = packetNarrative(normalized.title, normalized.company, profile, evidence, experience);
   return {
     jobId: normalized.id,
     custom: normalized.custom,
@@ -470,7 +476,7 @@ export function buildPacket(job, profile = initialProfile) {
     })),
     missingProof: fit.missing.map(signal => signal.label),
     portfolioSprint: normalized.sprint,
-    coverNote: `I am interested in the ${normalized.title} role at ${normalized.company}. My current evidence includes: ${evidenceSentence}. I plan to build the missing proof directly and would welcome the chance to show the work, not overstate it.`,
+    coverNote,
     truthNotice: "Resume achievements are copied from saved work history; evidence notes are copied from saved source facts. Planned work is not experience until completed."
   };
 }
@@ -523,9 +529,11 @@ export function validatePacket(packet, profile) {
     const source = experience.get(item.sourceId);
     if (!source || ["role", "company", "dates", "achievement"].some(key => clean(source[key]) !== item[key])) throw new Error("A resume achievement no longer matches its work-history source.");
   }
-  if (packet.resume.name !== clean(profile?.name) || packet.resume.email !== clean(profile?.email) || packet.resume.phone !== clean(profile?.phone) || packet.resume.location !== clean(profile?.location)) throw new Error("Resume contact details changed. Rebuild the packet.");
+  if (packet.resume.name !== clean(profile?.name) || packet.resume.email !== clean(profile?.email) || packet.resume.phone !== clean(profile?.phone) || packet.resume.location !== clean(profile?.location) || packet.resume.headline !== (clean(profile?.headline) || packet.title)) throw new Error("Resume contact details changed. Rebuild the packet.");
   const savedSkills = new Set((profile?.skills ?? []).map(clean));
   if (packet.resume.skills.some(skill => !savedSkills.has(skill))) throw new Error("A resume skill is not in the saved profile.");
+  const narrative = packetNarrative(packet.title, packet.company, profile, packet.evidenceNotes, packet.resume.experience);
+  if (packet.summary !== narrative.summary || packet.resume.summary !== narrative.summary || packet.coverNote !== narrative.coverNote) throw new Error("Packet narrative changed. Rebuild it from saved evidence.");
   return true;
 }
 

@@ -36,6 +36,7 @@ test("scores from source facts, fingerprints the packet, and guards submission",
   assert.ok(packet.evidenceNotes.length >= 2);
   assert.ok(packet.evidenceNotes.every(note => note.sourceId.startsWith("fact-")));
   assert.equal(packet.resume.experience[0].sourceId, "experience-1");
+  assert.match(packet.summary, /Built creative AI workflows/);
   assert.match(packet.truthNotice, /source fact/i);
 
   const fingerprint = packetFingerprint(packet);
@@ -50,6 +51,8 @@ test("scores from source facts, fingerprints the packet, and guards submission",
     () => transitionApplication({ status: "drafted", packet: fabricated }, "approved", packetFingerprint(fabricated), profile, packet.sourceFingerprint),
     /source fact/i
   );
+  const rewritten = { ...packet, summary: "Directed a global campaign.", resume: { ...packet.resume, summary: "Directed a global campaign." } };
+  assert.throws(() => transitionApplication({ status: "drafted", packet: rewritten }, "approved", packetFingerprint(rewritten), profile, packet.sourceFingerprint), /narrative/i);
   const noContact = buildPacket(suno, initialProfile);
   assert.throws(() => transitionApplication({ status: "drafted", packet: noContact }, "approved", packetFingerprint(noContact), initialProfile, noContact.sourceFingerprint), /contact method/i);
   const incompleteProfile = { ...structuredClone(initialProfile), email: "test@example.com" };
