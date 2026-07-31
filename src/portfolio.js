@@ -1,5 +1,5 @@
-import { normalizeJob, seedJobs } from "./job-core.js";
-import { discoverJobs } from "./worker.js";
+import { normalizeJob, seedJobs } from "./job-core.js?v=20260730-2";
+import { discoverJobs } from "./worker.js?v=20260730-2";
 
 const requestedId = new URLSearchParams(location.search).get("job");
 const fallbackDeliverables = ["Creative rationale", "Animated concept", "Production system", "Measurement plan"];
