@@ -388,7 +388,7 @@ function buildProjectBrief(job, missing) {
     target: `${job.title} / ${job.company}`,
     title: !seededTitle || seededTitle === `${job.company} proof sprint` ? genericTitle : seededTitle,
     objective: clean(job.sprint?.brief) || `Build one focused, self-initiated concept for ${job.title} at ${job.company}.`,
-    thesis: `Show how a ${job.title} could turn ${creativeTarget.toLowerCase()} into a clear, repeatable creative system for ${job.company}.`,
+    thesis: `Show how a ${job.title} could make ${creativeTarget.toLowerCase()} visible inside a clear, repeatable creative system for ${job.company}.`,
     deliverables,
     proofTargets,
     disclaimer: "Planned self-initiated work. Not client work and not completed evidence."

@@ -1,5 +1,5 @@
-import { decodePortfolioBrief, normalizeJob, seedJobs } from "./job-core.js?v=20260731-1";
-import { discoverJobs } from "./worker.js?v=20260731-1";
+import { decodePortfolioBrief, normalizeJob, seedJobs } from "./job-core.js?v=20260731-2";
+import { discoverJobs } from "./worker.js?v=20260731-2";
 
 const requestedId = new URLSearchParams(location.search).get("job");
 const requestedBrief = new URLSearchParams(location.search).get("brief");
