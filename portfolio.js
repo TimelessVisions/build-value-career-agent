@@ -1,5 +1,5 @@
-import { decodePortfolioBrief, normalizeJob, seedJobs } from "./job-core.js?v=20260731-2";
-import { discoverJobs } from "./worker.js?v=20260731-2";
+import { decodePortfolioBrief, normalizeJob, proofTheme, seedJobs } from "./job-core.js?v=20260731-3";
+import { discoverJobs } from "./worker.js?v=20260731-3";
 
 const requestedId = new URLSearchParams(location.search).get("job");
 const requestedBrief = new URLSearchParams(location.search).get("brief");
@@ -41,6 +41,7 @@ function renderUnavailable() {
 
 function render(job) {
   const status = job.portfolioStatus || "planned";
+  document.body.dataset.proofTheme = proofTheme(`${job.title} ${job.sprint?.title ?? ""}`);
   const statusLabel = ({ planned: "Planned / not client work", "in-progress": "In progress / not client work", completed: "Completed / self-initiated" })[status];
   document.title = `${job.company} Proof Sprint - Build Value`;
   document.querySelector("#proofTitle").textContent = job.sprint?.title || `${job.title} proof sprint`;

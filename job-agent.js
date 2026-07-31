@@ -15,8 +15,8 @@ import {
   transitionApplication,
   validateArtifactUrl,
   validatePacket
-} from "./job-core.js?v=20260731-2";
-import { discoverJobs } from "./worker.js?v=20260731-2";
+} from "./job-core.js?v=20260731-3";
+import { discoverJobs } from "./worker.js?v=20260731-3";
 
 const STORAGE_KEY = "build-value-state-v1";
 const seedOrder = new Map(seedJobs.map((job, index) => [job.id, index]));
@@ -153,7 +153,7 @@ function renderList() {
     const app = applicationFor(job.id);
     const attention = attentionFor(job);
     const liveLabel = job.custom ? "Imported · unverified" : job.listed === false ? "Closed" : job.listed === null ? "Check unavailable" : job.verifiedAt ? `Checked ${formatDate(job.verifiedAt)}` : "Official snapshot";
-    return `<button class="jobCard${job.id === state.selectedId ? " selected" : ""}" type="button" data-job-id="${escapeHtml(job.id)}" aria-pressed="${job.id === state.selectedId}">
+    return `<button class="jobCard${job.id === state.selectedId ? " selected" : ""}" type="button" data-job-id="${escapeHtml(job.id)}" aria-label="${escapeHtml(`${job.title} at ${job.company}, ${stageName(app.status)}`)}" aria-pressed="${job.id === state.selectedId}">
       <span class="jobCardTop"><span class="stageTag stage-${escapeHtml(app.status)}${attention.needed ? " needsAttention" : ""}">${attention.needed ? "Attention · " : ""}${escapeHtml(stageName(app.status))}</span><span class="sourceState">${escapeHtml(liveLabel)}</span></span>
       <strong>${escapeHtml(job.title)}</strong>
       <span class="jobCompany">${escapeHtml(job.company)}</span>
@@ -273,8 +273,7 @@ function paint() {
 }
 
 function render() {
-  if (document.startViewTransition && document.body.dataset.rendered) document.startViewTransition(paint);
-  else { paint(); document.body.dataset.rendered = ""; }
+  paint();
 }
 
 function updateApplication(jobId, updater) {
@@ -359,6 +358,7 @@ $("#attentionStrip").addEventListener("click", () => {
   $("#stageFilter").value = "attention";
   render();
   $(".opportunityPanel").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  $(".opportunityPanel").focus({ preventScroll: true });
 });
 
 $("#jobDetail").addEventListener("click", async event => {

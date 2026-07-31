@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#11110f">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <title>Command Center - Build Value</title>
-    <link rel="stylesheet" href="styles.css?v=20260731-2">
+    <link rel="stylesheet" href="styles.css?v=20260731-3">
   </head>
   <body class="agentPage">
     <a class="skipLink" href="#workspace">Skip to workspace</a>
@@ -52,18 +52,15 @@
             <h2>Opportunity map</h2>
             <p>Fit means source-backed evidence coverage, not a mystery percentage.</p>
           </div>
-          <label for="jobSearch">Search roles</label>
-          <input id="jobSearch" type="search" placeholder="Company, role, place">
-          <label for="arrangementFilter">Work arrangement</label>
-          <select id="arrangementFilter">
+          <label class="filterControl filterSearch" for="jobSearch">Search roles<input id="jobSearch" type="search" placeholder="Company, role, place"></label>
+          <label class="filterControl" for="arrangementFilter">Work arrangement<select id="arrangementFilter">
             <option value="all">All arrangements</option>
             <option value="remote">Remote</option>
             <option value="hybrid">Hybrid</option>
             <option value="on-site">On-site</option>
             <option value="flexible">Flexible</option>
-          </select>
-          <label for="stageFilter">Pipeline stage</label>
-          <select id="stageFilter">
+          </select></label>
+          <label class="filterControl" for="stageFilter">Pipeline stage<select id="stageFilter">
             <option value="all">All stages</option>
             <option value="attention">Needs attention</option>
             <option value="discovered">Discovered</option>
@@ -71,7 +68,7 @@
             <option value="drafted">Drafted</option>
             <option value="approved">Approved</option>
             <option value="submitted">Submitted</option>
-          </select>
+          </select></label>
           <div class="filterLegend">
             <p><strong>Ready</strong> most core proof exists</p>
             <p><strong>Bridge</strong> a focused build can close the gap</p>
@@ -198,6 +195,6 @@
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-    <script type="module" src="job-agent.js?v=20260731-2"></script>
+    <script type="module" src="job-agent.js?v=20260731-3"></script>
   </body>
 </html>

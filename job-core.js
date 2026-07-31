@@ -547,6 +547,13 @@ export function decodePortfolioBrief(value) {
   } catch { return null; }
 }
 
+export function proofTheme(value) {
+  const subject = String(value ?? "").toLowerCase();
+  if (/creative director|art director|brand|campaign|graphic design|web design|product design/.test(subject)) return "brand";
+  if (/music|audio|sound|motion|video|film|editor/.test(subject)) return "motion";
+  return "production";
+}
+
 function hashString(value) {
   let hash = 2166136261;
   for (const char of value) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
