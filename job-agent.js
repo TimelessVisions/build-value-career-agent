@@ -12,8 +12,8 @@ import {
   signalsFromDescription,
   transitionApplication,
   validatePacket
-} from "./job-core.js";
-import { discoverJobs } from "./worker.js";
+} from "./job-core.js?v=20260730-2";
+import { discoverJobs } from "./worker.js?v=20260730-2";
 
 const STORAGE_KEY = "build-value-state-v1";
 const seedOrder = new Map(seedJobs.map((job, index) => [job.id, index]));
