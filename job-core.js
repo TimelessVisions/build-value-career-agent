@@ -376,12 +376,60 @@ function isHardGate(job, signal) {
   return /director|head|lead|manager/.test(title) && /team leadership|brand leadership|integrated campaign|vendor|budget|\byears\b/.test(label);
 }
 
+function projectBlueprint(job, creativeTarget) {
+  const company = clean(job.company);
+  const target = creativeTarget.toLowerCase();
+  const theme = proofTheme(`${job.title} ${creativeTarget}`);
+  const blueprints = {
+    brand: {
+      audience: `A ${company} hiring team evaluating whether one idea can become a coherent creative system.`,
+      valueHypothesis: `If ${target} becomes one memorable rule, the concept can prove both original thinking and direction across formats.`,
+      storyboard: [
+        { beat: "Signal", direction: `Open with one unmistakable ${target} decision for ${company}.` },
+        { beat: "System", direction: "Turn that decision into type, color, motion, and composition rules." },
+        { beat: "Scale", direction: "Apply the same rule to a launch moment, product surface, and social format." },
+        { beat: "Critique", direction: "Show the rejected option, the final choice, and the reason it creates more value." }
+      ],
+      successSignals: ["The core idea reads in ten seconds", "One rule adapts to at least three surfaces", "Every decision maps to a role requirement"]
+    },
+    motion: {
+      audience: `A fast-moving audience encountering a hypothetical ${company} story for the first time.`,
+      valueHypothesis: `If ${target} lands through one visual-and-sonic hook in the first two seconds, the work can prove craft and a repeatable optimization system.`,
+      storyboard: [
+        { beat: "Stop", direction: `Create one immediate visual and sonic hook for ${company}.` },
+        { beat: "Build", direction: "Reveal the idea through a single repeatable motion rule, not disconnected effects." },
+        { beat: "Vary", direction: "Produce three openings while holding the offer and core system constant." },
+        { beat: "Learn", direction: "Name the signal each version tests and the edit you would make next." }
+      ],
+      successSignals: ["The hook lands before second two", "Sound and image share one motif", "The variant plan states what changes and what stays fixed"]
+    },
+    production: {
+      audience: `A ${company} team evaluating whether a complex creative brief can move from idea to delivery without losing quality.`,
+      valueHypothesis: `If ${target} is made visible as a clear operating system, the case can prove judgment, ownership, and reliable creative execution.`,
+      storyboard: [
+        { beat: "Brief", direction: `Translate the ${company} opportunity into one outcome, owner, and constraint set.` },
+        { beat: "System", direction: "Map the people, tools, handoffs, and review moments needed to ship." },
+        { beat: "Risk", direction: "Surface the two likeliest failure points and the decision rule for each." },
+        { beat: "Review", direction: "Close with the delivery criteria, learning loop, and next iteration." }
+      ],
+      successSignals: ["Ownership and handoffs are immediately clear", "Risks have explicit decision rules", "The review loop connects craft to an outcome"]
+    }
+  };
+  return blueprints[theme];
+}
+
 function buildProjectBrief(job, missing) {
-  const proofTargets = missing.map(signal => clean(signal.label)).filter(Boolean).slice(0, 3);
-  const creativeTarget = proofTargets.find(label => !/\byears?\b|portfolio|reel/i.test(label)) || proofTargets[0] || clean(job.signals[0]?.label) || "the role's core outcome";
+  const proofTargets = missing.map(signal => clean(signal.label)).filter(Boolean);
+  const nonBuildableGates = proofTargets.filter(label => /\byears?\b|degree|bachelor|master|tenure/i.test(label)).slice(0, 3);
+  const buildableTargets = proofTargets.filter(label => !nonBuildableGates.includes(label)).slice(0, 3);
+  const creativeTarget = buildableTargets.find(label => !/portfolio|reel|after effects|figma|premiere|capcut|photoshop|illustrator/i.test(label))
+    || buildableTargets[0]
+    || clean(job.signals.find(signal => !/\byears?\b|degree|portfolio|reel/i.test(signal.label))?.label)
+    || "the role's core outcome";
   const seededTitle = clean(job.sprint?.title);
   const genericTitle = `${job.company}: ${creativeTarget} study`;
-  const deliverables = [...new Set([...(job.sprint?.deliverables ?? []).map(clean), ...proofTargets.map(label => `${label} proof`)].filter(Boolean))].slice(0, 4);
+  const deliverables = [...new Set([...(job.sprint?.deliverables ?? []).map(clean), ...buildableTargets.map(label => `${label} proof`)].filter(Boolean))].slice(0, 4);
+  const blueprint = projectBlueprint(job, creativeTarget);
   return {
     id: `${job.id}:${job.sourceFingerprint}`,
     status: "planned",
@@ -389,28 +437,37 @@ function buildProjectBrief(job, missing) {
     title: !seededTitle || seededTitle === `${job.company} proof sprint` ? genericTitle : seededTitle,
     objective: clean(job.sprint?.brief) || `Build one focused, self-initiated concept for ${job.title} at ${job.company}.`,
     thesis: `Show how a ${job.title} could make ${creativeTarget.toLowerCase()} visible inside a clear, repeatable creative system for ${job.company}.`,
+    audience: blueprint.audience,
+    valueHypothesis: blueprint.valueHypothesis,
+    storyboard: blueprint.storyboard,
+    successSignals: blueprint.successSignals,
     deliverables,
-    proofTargets,
+    proofTargets: buildableTargets,
+    nonBuildableGates,
     disclaimer: "Planned self-initiated work. Not client work and not completed evidence."
   };
 }
 
-function packetNarrative(job, profile, evidence, experience, project) {
+function packetNarrative(job, profile, evidence, experience, project, projectProof = {}) {
   const { title, company } = job;
   const headline = (clean(profile.headline) || title).replace(/[.!?]+$/, "");
   const lead = clean(experience[0]?.achievement).replace(/[.!?]+$/, "");
   const facts = evidence.map(item => clean(item.text).replace(/^I\s+/i, "").replace(/[.!?]+$/, "")).filter(Boolean);
   const proof = [...new Set([lead, ...facts])].filter(Boolean).slice(0, 3);
   const summary = `${headline}. ${lead ? `${lead}. ` : ""}${facts.length ? `Current verified practice: ${facts.slice(0, 2).join("; ")}. ` : ""}Targeting the ${title} role.`;
-  const coverNote = `I'm applying for the ${title} role at ${company}. Relevant verified evidence: ${proof.length ? proof.join("; ") : "not complete yet"}. Planned proof is clearly labeled, and I am ready to build it.`;
+  const completedProject = projectProof.status === "completed" && projectProof.artifactUrl;
+  const coverNote = `I'm applying for the ${title} role at ${company}. Relevant verified evidence: ${proof.length ? proof.join("; ") : "not complete yet"}. ${completedProject ? `I also completed the self-initiated ${project.title} concept; it is linked separately from work history.` : "Planned proof is clearly labeled, and I am ready to build it."}`;
   const signature = clean(profile.name) || "George";
   const proofLine = proof.length ? `Relevant verified evidence: ${proof.slice(0, 2).join("; ")}.` : "I am still completing the evidence for this direction.";
-  const projectLine = `I mapped a planned, self-initiated concept called “${project.title}” to show how I would approach ${project.proofTargets[0] || "the role's core outcome"}. It is not client work or a completed claim.`;
+  const projectLine = completedProject
+    ? `I completed a self-initiated concept called “${project.title}” to demonstrate ${project.proofTargets[0] || "the role's core outcome"}. It is not client work. Artifact: ${projectProof.artifactUrl}`
+    : `I mapped a planned, self-initiated concept called “${project.title}” to show how I would approach ${project.proofTargets[0] || "the role's core outcome"}. It is not client work or a completed claim.`;
+  const outreachClose = completedProject ? "The artifact link is included above for direct review." : "Would it be useful if I sent the animated project plan and tailored portfolio page?";
   const outreach = {
     subject: `${company} ${title} — role-specific idea`,
-    recruiter: `Hi [Name],\n\nI'm reaching out about the ${title} role at ${company}. ${headline}. ${proofLine} ${projectLine}\n\nWould it be useful if I sent the animated project plan and tailored portfolio page?\n\n${signature}`,
-    hiringManager: `Hi [Name],\n\nI studied the ${title} brief at ${company} and turned its clearest proof gap into a focused project plan: “${project.title}.” ${project.objective} ${proofLine}\n\nThe concept is clearly labeled as planned, self-initiated work. If the direction is relevant, I would value 15 minutes to learn which outcome matters most to your team.\n\n${signature}`,
-    followUp: `Hi [Name],\n\nFollowing up on the ${title} role at ${company}. I prepared a role-specific, self-initiated plan for “${project.title}” and can send the animated brief if useful. No pressure if timing has changed.\n\n${signature}`
+    recruiter: `Hi [Name],\n\nI'm reaching out about the ${title} role at ${company}. ${headline}. ${proofLine} ${projectLine}\n\n${outreachClose}\n\n${signature}`,
+    hiringManager: `Hi [Name],\n\nI studied the ${title} brief at ${company} and turned its clearest proof gap into a focused concept: “${project.title}.” ${project.objective} ${proofLine} ${projectLine}\n\nIf the direction is relevant, I would value 15 minutes to learn which outcome matters most to your team.\n\n${signature}`,
+    followUp: `Hi [Name],\n\nFollowing up on the ${title} role at ${company}. ${projectLine} No pressure if timing has changed.\n\n${signature}`
   };
   return { summary, coverNote, outreach };
 }
@@ -462,7 +519,7 @@ export function rankJob(job, profile = initialProfile) {
   ];
 }
 
-export function buildPacket(job, profile = initialProfile) {
+export function buildPacket(job, profile = initialProfile, project = {}) {
   const normalized = normalizeJob(job);
   const fit = scoreJob(normalized, profile);
   const evidence = [...new Map(fit.matched.flatMap(signal => signal.evidence).map(fact => [fact.id, fact])).values()];
@@ -479,7 +536,14 @@ export function buildPacket(job, profile = initialProfile) {
   const skills = [...new Set((profile.skills ?? []).map(clean).filter(Boolean))]
     .sort((a, b) => relevance(b) - relevance(a));
   const projectBrief = buildProjectBrief(normalized, fit.missing);
-  const { summary, coverNote, outreach } = packetNarrative(normalized, profile, evidence, experience, projectBrief);
+  const projectStatus = ["planned", "in-progress", "completed"].includes(project.status) ? project.status : "planned";
+  const projectProof = {
+    status: projectStatus,
+    artifactUrl: projectStatus === "completed" ? validateArtifactUrl(project.artifactUrl) : "",
+    completedDeliverables: [...new Set(project.completedDeliverables ?? [])].filter(item => projectBrief.deliverables.includes(item)),
+    sourceFingerprint: clean(project.sourceFingerprint) || normalized.sourceFingerprint
+  };
+  const { summary, coverNote, outreach } = packetNarrative(normalized, profile, evidence, experience, projectBrief, projectProof);
   return {
     jobId: normalized.id,
     custom: normalized.custom,
@@ -506,6 +570,7 @@ export function buildPacket(job, profile = initialProfile) {
     })),
     missingProof: fit.missing.map(signal => signal.label),
     projectBrief,
+    projectProof,
     portfolioSprint: projectBrief,
     coverNote,
     outreach,
@@ -541,6 +606,8 @@ export function decodePortfolioBrief(value) {
     const brief = payload?.brief;
     if (payload?.version !== 1 || !clean(payload.company) || !clean(payload.title) || !brief || !clean(brief.title) || !clean(brief.objective)) return null;
     if (!["planned", "in-progress", "completed"].includes(brief.status) || !Array.isArray(brief.deliverables) || brief.deliverables.length > 8 || brief.deliverables.some(item => typeof item !== "string" || item.length > 240)) return null;
+    if (brief.storyboard && (!Array.isArray(brief.storyboard) || brief.storyboard.length > 4 || brief.storyboard.some(item => !clean(item?.beat) || !clean(item?.direction) || clean(item.beat).length > 80 || clean(item.direction).length > 280))) return null;
+    if (brief.successSignals && (!Array.isArray(brief.successSignals) || brief.successSignals.length > 4 || brief.successSignals.some(item => typeof item !== "string" || item.length > 240))) return null;
     if (brief.artifactUrl) brief.artifactUrl = validateArtifactUrl(brief.artifactUrl);
     if (brief.status === "completed" && !brief.artifactUrl) return null;
     return payload;
@@ -606,10 +673,86 @@ export function validatePacket(packet, profile) {
   const savedSkills = new Set((profile?.skills ?? []).map(clean));
   if (packet.resume.skills.some(skill => !savedSkills.has(skill))) throw new Error("A resume skill is not in the saved profile.");
   if (!packet.projectBrief || packet.projectBrief.status !== "planned" || packet.projectBrief.target !== `${packet.title} / ${packet.company}` || packet.projectBrief.disclaimer !== "Planned self-initiated work. Not client work and not completed evidence.") throw new Error("Project brief changed. Rebuild the packet.");
-  const narrative = packetNarrative(packet, profile, packet.evidenceNotes, packet.resume.experience, packet.projectBrief);
+  if (!packet.projectProof || !["planned", "in-progress", "completed"].includes(packet.projectProof.status) || packet.projectProof.sourceFingerprint !== packet.sourceFingerprint) throw new Error("Project proof changed. Rebuild the packet.");
+  const completedDeliverables = new Set(packet.projectProof.completedDeliverables ?? []);
+  if ([...completedDeliverables].some(item => !packet.projectBrief.deliverables.includes(item))) throw new Error("Project proof contains an unknown deliverable.");
+  if (packet.projectProof.status === "completed") {
+    validateArtifactUrl(packet.projectProof.artifactUrl);
+    if (packet.projectBrief.deliverables.some(item => !completedDeliverables.has(item))) throw new Error("Complete every proof deliverable before approval.");
+  } else if (packet.projectProof.artifactUrl) throw new Error("Only completed proof can carry an artifact link.");
+  const narrative = packetNarrative(packet, profile, packet.evidenceNotes, packet.resume.experience, packet.projectBrief, packet.projectProof);
   if (packet.summary !== narrative.summary || packet.resume.summary !== narrative.summary || packet.coverNote !== narrative.coverNote) throw new Error("Packet narrative changed. Rebuild it from saved evidence.");
   if (JSON.stringify(packet.outreach) !== JSON.stringify(narrative.outreach)) throw new Error("Outreach narrative changed. Rebuild it from saved evidence.");
   return true;
+}
+
+export function applicationMomentum(job, application = {}, profile = initialProfile, now = new Date()) {
+  const status = application.status ?? "discovered";
+  const project = application.project ?? {};
+  const completedDeliverables = new Set(project.completedDeliverables ?? []);
+  const deliverables = application.packet?.projectBrief?.deliverables ?? [];
+  const remaining = deliverables.filter(item => !completedDeliverables.has(item));
+  const attention = applicationAttention(job, application, profile, now);
+  const priority = attention.reasons.find(reason => reason.code === "reply" || reason.code === "follow-up");
+  const sourceNeedsReview = attention.reasons.some(reason => reason.code === "source-unverified");
+  const outreachNeedsRefresh = attention.reasons.some(reason => reason.code === "outreach-stale");
+  let next;
+  if (priority?.code === "reply") next = { code: "reply", step: "outreach", title: "Handle the reply", detail: "Capture the response and decide the next human action." };
+  else if (priority?.code === "follow-up") next = { code: "follow-up", step: "outreach", title: "Send the follow-up", detail: "The planned follow-up date has arrived." };
+  else if (status === "submitted") next = { code: "monitor", step: "submitted", title: "Monitor the conversation", detail: "Keep replies and next steps attached to this role." };
+  else if (job.listed === false) next = { code: "verify-source", step: "role", title: "Verify the source", detail: "The official listing is closed; do not invest more work until it reopens." };
+  else if (sourceNeedsReview) next = { code: "verify-source", step: "role", title: "Confirm the imported source", detail: "Open the official listing, then confirm that it is still live." };
+  else if (status === "discovered") next = { code: "shortlist", step: "role", title: "Save this target", detail: "Shortlist it to unlock a source-bound packet and proof plan." };
+  else if (!application.packet) next = { code: "draft", step: "packet", title: "Build the application packet", detail: "Generate the truthful resume, cover note, project brief, and outreach sequence." };
+  else {
+    try { validatePacket(application.packet, profile); }
+    catch (problem) { next = { code: "profile", step: "packet", title: "Complete the truth source", detail: problem.message }; }
+    if (!next && (!project.status || project.status === "planned")) next = { code: "start-project", step: "proof", title: "Start the proof sprint", detail: "Turn the biggest evidence gap into a role-specific artifact." };
+    if (!next && project.status === "in-progress" && remaining.length) next = { code: "build-project", step: "proof", title: "Keep building the proof", detail: `${remaining.length} of ${deliverables.length} deliverables remain.` };
+    if (!next && project.status === "in-progress") next = { code: "finish-project", step: "proof", title: "Publish the artifact", detail: "The checklist is complete. Attach the real HTTPS artifact." };
+    if (!next && project.status === "completed" && (!application.outreach?.sentAt || outreachNeedsRefresh)) next = {
+      code: "record-outreach",
+      step: "outreach",
+      title: outreachNeedsRefresh ? "Refresh the conversation" : "Start the conversation",
+      detail: outreachNeedsRefresh ? "The proof changed after outreach was saved. Review the new proof-first message." : "Use the tailored note and portable portfolio, then record the follow-up date."
+    };
+    if (!next && status === "drafted") next = { code: "approve", step: "packet", title: "Approve the exact packet", detail: "Freeze the source-backed version you intend to use." };
+    if (!next && status === "approved") next = { code: "open-application", step: "submitted", title: "Apply on the official source", detail: "The packet is approved; external submission remains yours." };
+  }
+  next ??= { code: "review", step: "role", title: "Review this target", detail: "Confirm the source and choose the next move." };
+  const complete = {
+    role: status !== "discovered",
+    packet: Boolean(application.packet),
+    proof: project.status === "completed" && Boolean(project.artifactUrl),
+    outreach: Boolean(application.outreach?.sentAt),
+    submitted: status === "submitted"
+  };
+  return {
+    next,
+    steps: [
+      ["role", "Target saved"],
+      ["packet", "Packet built"],
+      ["proof", "Proof shipped"],
+      ["outreach", "Conversation started"],
+      ["submitted", "Application recorded"]
+    ].map(([id, label]) => ({ id, label, state: complete[id] ? "complete" : id === next.step ? "current" : "upcoming" }))
+  };
+}
+
+const escapeCalendarText = value => clean(value).replace(/\\/g, "\\\\").replace(/([,;])/g, "\\$1").replace(/\r?\n/g, "\\n");
+
+export function buildFollowUpCalendar(job, outreach, createdAt = new Date()) {
+  const date = clean(outreach?.followUpAt);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Add a valid follow-up date first.");
+  const day = date.replace(/-/g, "");
+  const stamp = createdAt.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  const title = `Follow up with ${job.company} about ${job.title}`;
+  return [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Build Value//Career Agent//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT",
+    `UID:${escapeCalendarText(job.id || jobSourceFingerprint(job))}-${day}@build-value.local`, `DTSTAMP:${stamp}`, `DTSTART:${day}T090000`, `DTEND:${day}T093000`,
+    `SUMMARY:${escapeCalendarText(title)}`, `DESCRIPTION:${escapeCalendarText(`Review the conversation and send the saved follow-up for ${job.company}.`)}`, `URL:${canonicalizeUrl(job.url)}`,
+    "BEGIN:VALARM", "TRIGGER:-PT1H", "ACTION:DISPLAY", `DESCRIPTION:${escapeCalendarText(title)}`, "END:VALARM", "END:VEVENT", "END:VCALENDAR", ""
+  ].join("\r\n");
 }
 
 export function applicationAttention(job, application, profile, now = new Date()) {
@@ -624,7 +767,12 @@ export function applicationAttention(job, application, profile, now = new Date()
     try { validatePacket(application.packet, profile); }
     catch (problem) { add("packet-blocked", problem.message); }
   }
-  if (application.project?.status === "in-progress" && !application.project.artifactUrl) add("project-active", "Finish the project or attach its artifact.");
+  if (application.project?.status === "in-progress" && !application.project.artifactUrl) {
+    const deliverables = application.packet?.projectBrief?.deliverables ?? [];
+    const completed = new Set(application.project.completedDeliverables ?? []);
+    const remaining = deliverables.filter(item => !completed.has(item)).length;
+    add("project-active", remaining ? `${remaining} proof deliverable${remaining === 1 ? "" : "s"} remain.` : "Attach the completed artifact.");
+  }
   if (application.outreach?.replyReceivedAt && !application.outreach.replyHandledAt) add("reply", "A reply needs your response.");
   else if (application.outreach?.followUpAt && !application.outreach?.replyReceivedAt && new Date(`${application.outreach.followUpAt}T23:59:59`) <= now) add("follow-up", "Outreach follow-up is due.");
   return { needed: reasons.length > 0, reasons };

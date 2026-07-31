@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#11110f">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <title>Command Center - Build Value</title>
-    <link rel="stylesheet" href="styles.css?v=20260731-3">
+    <link rel="stylesheet" href="styles.css?v=20260731-4">
   </head>
   <body class="agentPage">
     <a class="skipLink" href="#workspace">Skip to workspace</a>
@@ -164,7 +164,7 @@
         <input type="hidden" name="jobId" id="projectJobId">
         <label for="projectArtifact">Published HTTPS artifact</label>
         <input id="projectArtifact" name="artifactUrl" type="url" inputmode="url" required placeholder="https://your-portfolio.com/project">
-        <p class="fieldHelp">Completion stays blocked until a real artifact is linked. It will be labeled self-initiated, not client work.</p>
+        <p class="fieldHelp">Complete the build-room checklist, then link the real artifact. It will remain labeled self-initiated, not client work.</p>
         <p class="formMessage" id="projectMessage" role="alert"></p>
         <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Mark completed</button></footer>
       </form>
@@ -194,7 +194,7 @@
       </form>
     </dialog>
 
-    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-    <script type="module" src="job-agent.js?v=20260731-3"></script>
+    <div class="toast" id="toast" role="status" aria-live="polite" aria-hidden="true"></div>
+    <script type="module" src="job-agent.js?v=20260731-4"></script>
   </body>
 </html>

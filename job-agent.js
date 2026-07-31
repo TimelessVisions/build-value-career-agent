@@ -1,5 +1,7 @@
 import {
   applicationAttention,
+  applicationMomentum,
+  buildFollowUpCalendar,
   buildPacket,
   canonicalizeUrl,
   createInitialState,
@@ -15,8 +17,8 @@ import {
   transitionApplication,
   validateArtifactUrl,
   validatePacket
-} from "./job-core.js?v=20260731-3";
-import { discoverJobs } from "./worker.js?v=20260731-3";
+} from "./job-core.js?v=20260731-4";
+import { discoverJobs } from "./worker.js?v=20260731-4";
 
 const STORAGE_KEY = "build-value-state-v1";
 const seedOrder = new Map(seedJobs.map((job, index) => [job.id, index]));
@@ -42,7 +44,7 @@ function readState() {
     if (!saved) return fallback;
     const applications = { ...fallback.applications, ...saved.applications };
     for (const [jobId, application] of Object.entries(applications)) {
-      if (application.packet && (!application.packet.resume || !Array.isArray(application.packet.evidenceNotes) || !application.packet.projectBrief || !application.packet.outreach)) {
+      if (application.packet && (!application.packet.resume || !Array.isArray(application.packet.evidenceNotes) || !application.packet.projectBrief || !application.packet.projectProof || !application.packet.outreach)) {
         applications[jobId] = clearPacket(application);
       }
     }
@@ -88,12 +90,24 @@ function attentionFor(job) {
 function toast(message) {
   const element = $("#toast");
   element.textContent = message;
-  element.hidden = false;
+  element.classList.add("isVisible");
+  element.setAttribute("aria-hidden", "false");
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { element.hidden = true; }, 2800);
+  toast.timer = setTimeout(() => {
+    element.classList.remove("isVisible");
+    element.setAttribute("aria-hidden", "true");
+  }, 2800);
 }
 
-function setSelected(jobId, moveFocus = false) {
+function openDialog(id) {
+  const dialog = document.getElementById(id);
+  if (id === "profileDialog") fillProfileForm();
+  dialog.querySelectorAll(".formMessage").forEach(message => { message.textContent = ""; });
+  dialog.showModal();
+  dialog.querySelector("input:not([type='hidden']):not(:disabled), textarea:not(:disabled), select:not(:disabled)")?.focus();
+}
+
+function setSelected(jobId, moveFocus = false, animate = false) {
   state.selectedId = jobId;
   saveState();
   render();
@@ -101,7 +115,7 @@ function setSelected(jobId, moveFocus = false) {
   if (job) history.replaceState(null, "", `#${slug(job.company)}`);
   if (moveFocus) {
     if (innerWidth < 900) {
-      $("#jobDetail").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      $("#jobDetail").scrollIntoView({ behavior: animate && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
       $("#jobDetail").focus({ preventScroll: true });
     } else {
       [...document.querySelectorAll("[data-job-id]")].find(card => card.dataset.jobId === jobId)?.focus({ preventScroll: true });
@@ -140,7 +154,9 @@ function renderStats() {
   $("#packetCount").textContent = applications.filter(app => app.packet).length;
   $("#submittedCount").textContent = applications.filter(app => app.status === "submitted").length;
   $("#attentionCount").textContent = `${attention.length} role${attention.length === 1 ? "" : "s"}`;
-  $("#attentionSummary").textContent = attention.length ? attention.slice(0, 2).map(job => job.company).join(" · ") : "No immediate follow-ups";
+  $("#attentionSummary").textContent = attention.length
+    ? attention.slice(0, 2).map(job => `${job.company}: ${attentionFor(job).reasons[0].message}`).join(" · ")
+    : "No immediate follow-ups";
   $("#attentionStrip").disabled = attention.length === 0;
 }
 
@@ -163,10 +179,41 @@ function renderList() {
   }).join("");
 }
 
+function momentumMarkup(job, app) {
+  const momentum = applicationMomentum(job, app, state.profile);
+  const controls = {
+    shortlist: `<button type="button" class="primaryCompact" data-action="shortlist" data-next-control>Shortlist role</button>`,
+    draft: `<button type="button" class="primaryCompact" data-action="draft" data-next-control>Build packet</button>`,
+    profile: `<button type="button" class="primaryCompact" data-open="profileDialog" data-next-control>Complete profile</button>`,
+    "start-project": `<button type="button" class="primaryCompact" data-action="start-project" data-next-control>Start proof sprint</button>`,
+    "build-project": `<button type="button" class="primaryCompact" data-action="jump-project" data-next-control>Open build room</button>`,
+    "finish-project": `<button type="button" class="primaryCompact" data-action="finish-project" data-next-control>Publish artifact</button>`,
+    "record-outreach": `<button type="button" class="primaryCompact" data-action="record-outreach" data-next-control>Prepare outreach</button>`,
+    approve: `<button type="button" class="primaryCompact" data-action="approve" data-next-control>Approve packet</button>`,
+    "open-application": `<button type="button" class="primaryCompact" data-action="open-application" data-next-control>Open application</button>`,
+    "follow-up": `<button type="button" class="primaryCompact" data-action="record-outreach" data-next-control>Open follow-up</button>`,
+    reply: `<button type="button" class="primaryCompact" data-action="record-outreach" data-next-control>Handle reply</button>`,
+    monitor: `<button type="button" class="quietButton" data-action="record-outreach" data-next-control>Update conversation</button>`,
+    "verify-source": job.custom
+      ? `<div class="sourceControls"><a class="quietButton buttonLink" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">Open source</a><button type="button" class="primaryCompact" data-action="confirm-source" data-next-control>Confirm live</button></div>`
+      : `<a class="quietButton buttonLink" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer" data-next-control>Check official source</a>`
+  };
+  return `<section class="momentumPanel" aria-labelledby="momentumTitle">
+    <div class="momentumLead"><p>Next best move</p><h3 id="momentumTitle">${escapeHtml(momentum.next.title)}</h3><span>${escapeHtml(momentum.next.detail)}</span></div>
+    <ol class="momentumSteps">${momentum.steps.map(step => `<li class="is-${step.state}"><span aria-hidden="true"></span>${escapeHtml(step.label)}</li>`).join("")}</ol>
+    <div class="momentumControl">${controls[momentum.next.code] ?? `<a class="quietButton buttonLink" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer" data-next-control>Review source</a>`}</div>
+  </section>`;
+}
+
 function packetMarkup(packet, app) {
   const resume = packet.resume;
   const hasContact = Boolean(resume.email || resume.phone);
   const project = app.project ?? { status: "planned", artifactUrl: "" };
+  const completedDeliverables = new Set(project.completedDeliverables ?? []);
+  const completedCount = packet.projectBrief.deliverables.filter(item => completedDeliverables.has(item)).length;
+  const constraintMarkup = packet.projectBrief.nonBuildableGates?.length
+    ? `<p class="projectConstraint"><strong>Cannot be solved by a project</strong>${packet.projectBrief.nonBuildableGates.map(escapeHtml).join(" · ")}</p>`
+    : "";
   const projectLabel = ({ planned: "Planned / not client work", "in-progress": "In progress / not client work", completed: "Completed / self-initiated" })[project.status] ?? "Planned / not client work";
   let artifactHref = "";
   try { if (project.artifactUrl) artifactHref = validateArtifactUrl(project.artifactUrl); } catch { /* Ignore corrupt local state. */ }
@@ -192,12 +239,12 @@ function packetMarkup(packet, app) {
     <section><h4>Source evidence notes</h4>${packet.evidenceNotes.length ? `<ul class="sourceBullets">${packet.evidenceNotes.map(item => `<li>${escapeHtml(item.text)}<small>Source: ${escapeHtml(item.sourceId)}</small></li>`).join("")}</ul>` : `<p class="packetWarning">Add verified facts before approval.</p>`}</section>
     <section><h4>Cover note</h4><p>${escapeHtml(packet.coverNote)}</p></section>
     <div class="workflowGrid">
-      <section class="sprintBlock"><p>Unique project workspace</p><h4>${escapeHtml(packet.projectBrief.title)}</h4><p>${escapeHtml(packet.projectBrief.objective)}</p><p class="projectThesis">${escapeHtml(packet.projectBrief.thesis)}</p><ul>${packet.projectBrief.deliverables.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul><strong>${escapeHtml(projectLabel)}</strong><div class="packetUtilities">${projectAction}<a class="quietButton buttonLink" href="${escapeHtml(proofHref)}">Open portable portfolio</a></div></section>
+      <section class="sprintBlock" tabindex="-1"><p>Unique project workspace</p><h4>${escapeHtml(packet.projectBrief.title)}</h4><p>${escapeHtml(packet.projectBrief.objective)}</p><p class="projectThesis">${escapeHtml(packet.projectBrief.thesis)}</p>${constraintMarkup}<div class="projectValue"><strong>Value hypothesis</strong><p>${escapeHtml(packet.projectBrief.valueHypothesis)}</p></div><div class="projectProgress"><span>${completedCount}/${packet.projectBrief.deliverables.length} deliverables</span><progress max="${packet.projectBrief.deliverables.length}" value="${completedCount}">${completedCount}</progress></div><ol class="projectChecklist">${packet.projectBrief.deliverables.map((item, index) => `<li><label><input type="checkbox" data-project-step="${index}"${completedDeliverables.has(item) ? " checked" : ""}${project.status !== "in-progress" ? " disabled" : ""}><span>${escapeHtml(item)}</span></label></li>`).join("")}</ol><strong>${escapeHtml(projectLabel)}</strong><div class="packetUtilities">${projectAction}<a class="quietButton buttonLink" href="${escapeHtml(proofHref)}">Open portable portfolio</a></div></section>
       <section class="outreachBlock"><p>Outreach sequence</p><h4>Lead with a relevant idea, not a résumé dump.</h4><span class="workflowStatus">${escapeHtml(outreachStatus)}</span>
         <details><summary>Recruiter opener</summary><pre>${escapeHtml(packet.outreach.recruiter)}</pre></details>
         <details><summary>Hiring-manager note</summary><pre>${escapeHtml(packet.outreach.hiringManager)}</pre></details>
         <details><summary>Follow-up</summary><pre>${escapeHtml(packet.outreach.followUp)}</pre></details>
-        <div class="packetUtilities"><button type="button" class="quietButton" data-action="copy-recruiter">Copy recruiter note</button><button type="button" class="quietButton" data-action="copy-manager">Copy manager note</button><button type="button" class="quietButton" data-action="copy-follow-up">Copy follow-up</button><button type="button" class="primaryCompact" data-action="open-email">Open email draft</button><button type="button" class="quietButton" data-action="record-outreach">${outreach.sentAt ? "Update conversation" : "Record sent"}</button></div>
+        <div class="packetUtilities"><button type="button" class="quietButton" data-action="research-contact">Research contact</button><button type="button" class="quietButton" data-action="copy-recruiter">Copy recruiter note</button><button type="button" class="quietButton" data-action="copy-manager">Copy manager note</button><button type="button" class="quietButton" data-action="copy-follow-up">Copy follow-up</button><button type="button" class="quietButton" data-action="copy-portfolio">Copy portfolio link</button><button type="button" class="primaryCompact" data-action="open-email">Open email draft</button><button type="button" class="quietButton" data-action="record-outreach">${outreach.sentAt ? "Update conversation" : "Record sent"}</button>${outreach.followUpAt ? `<button type="button" class="quietButton" data-action="download-reminder">Add calendar reminder</button>` : ""}</div>
       </section>
     </div>
     <p class="truthNotice">${escapeHtml(packet.truthNotice)}</p>
@@ -237,7 +284,8 @@ function actionMarkup(job, app) {
 }
 
 function renderDetail() {
-  const job = jobs.find(item => item.id === state.selectedId) ?? visibleJobs()[0] ?? jobs[0];
+  const filtered = visibleJobs();
+  const job = filtered.find(item => item.id === state.selectedId) ?? filtered[0] ?? jobs.find(item => item.id === state.selectedId) ?? jobs[0];
   if (!job) return;
   if (job.id !== state.selectedId) state.selectedId = job.id;
   const fit = scoreJob(job, state.profile);
@@ -252,6 +300,7 @@ function renderDetail() {
       <p class="detailSummary">${escapeHtml(job.summary)}</p>
       <dl class="jobFacts"><div><dt>Location</dt><dd>${escapeHtml(job.location)}</dd></div><div><dt>Arrangement</dt><dd>${escapeHtml(job.arrangement)}</dd></div><div><dt>Compensation</dt><dd>${escapeHtml(job.salary)}</dd></div><div><dt>Freshness</dt><dd>${escapeHtml(publication)}<br>${escapeHtml(checked)}</dd></div></dl>
     </header>
+    ${momentumMarkup(job, app)}
     <section class="fitReadout">
       <div><p>Evidence coverage</p><strong>${fit.matchedCount}/${fit.totalCount}</strong><span>${escapeHtml(fit.classification === "bridgeable" ? "Bridgeable" : fit.classification[0].toUpperCase() + fit.classification.slice(1))}${fit.hardGateMissing.length ? ` · ${fit.hardGateMissing.length} core gate${fit.hardGateMissing.length === 1 ? "" : "s"} missing` : " · core gates covered"}</span></div>
       <div><p>Growth read</p><strong>${escapeHtml(job.growth)}</strong><span>Judgment based on title, scope, and path</span></div>
@@ -276,20 +325,36 @@ function render() {
   paint();
 }
 
-function updateApplication(jobId, updater) {
+function withProject(current, job, project) {
+  const packet = current.packet ? buildPacket(job, state.profile, project) : current.packet;
+  return {
+    ...current,
+    status: current.status === "approved" ? "drafted" : current.status,
+    approvedFingerprint: current.status === "approved" ? null : current.approvedFingerprint,
+    project,
+    packet,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function updateApplication(jobId, updater, focusSelector = "[data-next-control]") {
   state.applications[jobId] = updater(applicationFor(jobId));
   saveState();
   render();
-  $("#jobDetail").focus({ preventScroll: true });
+  ($(`#jobDetail ${focusSelector}`) ?? $("#jobDetail")).focus({ preventScroll: true });
 }
 
 async function refreshOfficialFeeds({ silent = false } = {}) {
   const button = $("#refreshJobs");
+  const buttonLabel = button.textContent;
   button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "Checking…";
   $("#syncStatus").textContent = "Checking official employer feeds";
   try {
-    const response = await fetch("api/discover", { headers: { accept: "application/json" } });
-    const data = response.ok ? await response.json() : await discoverJobs();
+    const data = location.hostname.endsWith(".github.io")
+      ? await discoverJobs()
+      : await fetch("api/discover", { headers: { accept: "application/json" } }).then(response => response.ok ? response.json() : discoverJobs());
     const updates = new Map((data.roles ?? []).map(role => [role.id, role]));
     const priorJobs = new Map(jobs.map(job => [job.id, job]));
     const fixedJobs = dedupeJobs([...seedJobs, ...state.customJobs]).map(job => {
@@ -346,23 +411,26 @@ async function refreshOfficialFeeds({ silent = false } = {}) {
     if (!silent) toast("Live refresh is unavailable. The verified snapshot remains visible.");
   } finally {
     button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.textContent = buttonLabel;
   }
 }
 
 $("#jobList").addEventListener("click", event => {
   const card = event.target.closest("[data-job-id]");
-  if (card) setSelected(card.dataset.jobId, true);
+  if (card) setSelected(card.dataset.jobId, true, event.detail > 0);
 });
 
-$("#attentionStrip").addEventListener("click", () => {
+$("#attentionStrip").addEventListener("click", event => {
   $("#stageFilter").value = "attention";
   render();
-  $(".opportunityPanel").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  $(".opportunityPanel").scrollIntoView({ behavior: event.detail > 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
   $(".opportunityPanel").focus({ preventScroll: true });
 });
 
 $("#jobDetail").addEventListener("click", async event => {
-  const action = event.target.closest("[data-action]")?.dataset.action;
+  const actionTarget = event.target.closest("[data-action]");
+  const action = actionTarget?.dataset.action;
   const jobId = $(".detailActions")?.dataset.selectedJob;
   if (!action || !jobId) return;
   const job = jobs.find(item => item.id === jobId);
@@ -370,13 +438,26 @@ $("#jobDetail").addEventListener("click", async event => {
   const fingerprint = app.packet ? packetFingerprint(app.packet) : null;
   try {
     if (action === "back-results") {
-      $(".opportunityPanel").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      $(".opportunityPanel").scrollIntoView({ behavior: event.detail > 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
       $(".opportunityPanel").focus({ preventScroll: true });
     }
     if (action === "shortlist") updateApplication(jobId, current => transitionApplication(current, "shortlisted"));
+    if (action === "confirm-source" && job.custom) {
+      state.customJobs = state.customJobs.map(item => item.id === jobId ? { ...item, listed: true, verifiedAt: new Date().toISOString() } : item);
+      jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
+      saveState();
+      render();
+      $("#jobDetail [data-next-control]")?.focus({ preventScroll: true });
+      toast("Imported source confirmed live.");
+    }
     if (action === "unshortlist") updateApplication(jobId, current => transitionApplication(current, "discovered"));
     if (action === "back-shortlist") updateApplication(jobId, current => clearPacket(transitionApplication(current, "shortlisted")));
-    if (action === "draft") updateApplication(jobId, current => ({ ...transitionApplication(current, "drafted"), packet: buildPacket(job, state.profile), project: current.project ?? { status: "planned", artifactUrl: "", sourceFingerprint: job.sourceFingerprint }, outreach: current.outreach ?? {} }));
+    if (action === "draft") updateApplication(jobId, current => {
+      const project = current.project?.sourceFingerprint === job.sourceFingerprint
+        ? current.project
+        : { status: "planned", artifactUrl: "", completedDeliverables: [], sourceFingerprint: job.sourceFingerprint };
+      return { ...transitionApplication(current, "drafted"), packet: buildPacket(job, state.profile, project), project, outreach: current.outreach ?? {} };
+    });
     if (action === "approve") {
       updateApplication(jobId, current => transitionApplication(current, "approved", fingerprint, state.profile, job.sourceFingerprint));
       toast("Exact packet approved. External submission still requires you.");
@@ -391,16 +472,20 @@ $("#jobDetail").addEventListener("click", async event => {
     if (action === "record-receipt") {
       $("#receiptJobId").value = jobId;
       $("#receiptDate").value = localIsoDate();
-      $("#receiptDialog").showModal();
+      openDialog("receiptDialog");
     }
-    if (action === "start-project") updateApplication(jobId, current => ({ ...current, project: { ...current.project, status: "in-progress", artifactUrl: "", sourceFingerprint: job.sourceFingerprint, startedAt: new Date().toISOString() } }));
+    if (action === "start-project") updateApplication(jobId, current => withProject(current, job, { ...current.project, status: "in-progress", artifactUrl: "", completedDeliverables: current.project?.completedDeliverables ?? [], sourceFingerprint: job.sourceFingerprint, startedAt: current.project?.startedAt ?? new Date().toISOString() }));
+    if (action === "jump-project") {
+      $(".sprintBlock").scrollIntoView({ behavior: "auto", block: "start" });
+      $(".sprintBlock").focus({ preventScroll: true });
+    }
     if (action === "finish-project") {
       $("#projectJobId").value = jobId;
       $("#projectArtifact").value = app.project?.artifactUrl ?? "";
       $("#projectMessage").textContent = "";
-      $("#projectDialog").showModal();
+      openDialog("projectDialog");
     }
-    if (action === "reopen-project") updateApplication(jobId, current => ({ ...current, project: { ...current.project, status: "in-progress", completedAt: null } }));
+    if (action === "reopen-project") updateApplication(jobId, current => withProject(current, job, { ...current.project, status: "in-progress", artifactUrl: "", completedAt: null }));
     if (action === "record-outreach") {
       const outreach = app.outreach ?? {};
       $("#outreachJobId").value = jobId;
@@ -412,7 +497,7 @@ $("#jobDetail").addEventListener("click", async event => {
       $("#outreachReplyNote").value = outreach.replyNote ?? "";
       $("#outreachHandled").checked = Boolean(outreach.replyHandledAt);
       $("#outreachMessage").textContent = "";
-      $("#outreachDialog").showModal();
+      openDialog("outreachDialog");
     }
     if (action === "copy-packet") {
       const text = packetText(app.packet);
@@ -426,6 +511,8 @@ $("#jobDetail").addEventListener("click", async event => {
     if (action === "copy-recruiter") await navigator.clipboard.writeText(app.packet.outreach.recruiter).then(() => toast("Recruiter note copied."));
     if (action === "copy-manager") await navigator.clipboard.writeText(app.packet.outreach.hiringManager).then(() => toast("Hiring-manager note copied."));
     if (action === "copy-follow-up") await navigator.clipboard.writeText(app.packet.outreach.followUp).then(() => toast("Follow-up copied."));
+    if (action === "copy-portfolio") await navigator.clipboard.writeText(new URL(portfolioHref(app.packet, app.project), location.href).href).then(() => toast("Portable portfolio link copied."));
+    if (action === "research-contact") window.open(`https://www.google.com/search?q=${encodeURIComponent(`site:linkedin.com/in "${job.company}" "${job.title}"`)}`, "_blank", "noopener,noreferrer");
     if (action === "open-email") {
       const body = `${app.packet.outreach.recruiter}\n\nPortable portfolio: ${new URL(portfolioHref(app.packet, app.project), location.href).href}`;
       location.href = `mailto:${encodeURIComponent(app.outreach?.contactEmail ?? "")}?subject=${encodeURIComponent(app.packet.outreach.subject)}&body=${encodeURIComponent(body)}`;
@@ -437,19 +524,45 @@ $("#jobDetail").addEventListener("click", async event => {
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(anchor.href));
     }
+    if (action === "download-reminder") {
+      const anchor = document.createElement("a");
+      anchor.href = URL.createObjectURL(new Blob([buildFollowUpCalendar(job, app.outreach)], { type: "text/calendar;charset=utf-8" }));
+      anchor.download = `${slug(job.company)}-${slug(job.title)}-follow-up.ics`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(anchor.href));
+      toast("Calendar reminder downloaded.");
+    }
     if (action === "print-packet") window.print();
   } catch (problem) {
     toast(problem.message);
   }
 });
 
+$("#jobDetail").addEventListener("change", event => {
+  const checkbox = event.target.closest("[data-project-step]");
+  if (!checkbox) return;
+  const jobId = $(".detailActions")?.dataset.selectedJob;
+  const job = jobs.find(item => item.id === jobId);
+  const app = applicationFor(jobId);
+  const index = Number(checkbox.dataset.projectStep);
+  const deliverable = app.packet?.projectBrief?.deliverables?.[index];
+  if (!job || !deliverable || app.project?.status !== "in-progress") return;
+  const completed = new Set(app.project.completedDeliverables ?? []);
+  checkbox.checked ? completed.add(deliverable) : completed.delete(deliverable);
+  try {
+    updateApplication(jobId, current => withProject(current, job, { ...current.project, completedDeliverables: [...completed] }), `[data-project-step="${index}"]`);
+  } catch (problem) {
+    toast(problem.message);
+  }
+});
+
 for (const id of ["jobSearch", "arrangementFilter", "stageFilter"]) {
-  $("#" + id).addEventListener(id === "jobSearch" ? "input" : "change", render);
+  $("#" + id).addEventListener(id === "jobSearch" ? "input" : "change", renderList);
 }
 
 document.addEventListener("click", event => {
   const opener = event.target.closest("[data-open]");
-  if (opener) document.getElementById(opener.dataset.open).showModal();
+  if (opener) openDialog(opener.dataset.open);
   const closer = event.target.closest("[data-close]");
   if (closer) closer.closest("dialog").close();
 });
@@ -538,9 +651,15 @@ $("#projectForm").addEventListener("submit", event => {
   const form = Object.fromEntries(new FormData(event.currentTarget));
   try {
     const artifactUrl = validateArtifactUrl(form.artifactUrl);
-    updateApplication(form.jobId, current => ({ ...current, project: { ...current.project, status: "completed", artifactUrl, sourceFingerprint: current.packet?.sourceFingerprint, completedAt: new Date().toISOString() } }));
+    const job = jobs.find(item => item.id === form.jobId);
+    updateApplication(form.jobId, current => {
+      const completed = new Set(current.project?.completedDeliverables ?? []);
+      const remaining = current.packet.projectBrief.deliverables.filter(item => !completed.has(item));
+      if (remaining.length) throw new Error(`Complete the ${remaining.length} remaining proof deliverable${remaining.length === 1 ? "" : "s"} first.`);
+      return withProject(current, job, { ...current.project, status: "completed", artifactUrl, sourceFingerprint: current.packet.sourceFingerprint, completedAt: new Date().toISOString() });
+    });
     event.currentTarget.closest("dialog").close();
-    toast("Project completed and linked as self-initiated work.");
+    toast("Proof linked. The packet and outreach now cite it as self-initiated work.");
   } catch (problem) {
     $("#projectMessage").textContent = problem.message;
   }
