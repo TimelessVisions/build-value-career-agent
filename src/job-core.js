@@ -376,14 +376,43 @@ function isHardGate(job, signal) {
   return /director|head|lead|manager/.test(title) && /team leadership|brand leadership|integrated campaign|vendor|budget|\byears\b/.test(label);
 }
 
-function packetNarrative(title, company, profile, evidence, experience) {
+function buildProjectBrief(job, missing) {
+  const proofTargets = missing.map(signal => clean(signal.label)).filter(Boolean).slice(0, 3);
+  const creativeTarget = proofTargets.find(label => !/\byears?\b|portfolio|reel/i.test(label)) || proofTargets[0] || clean(job.signals[0]?.label) || "the role's core outcome";
+  const seededTitle = clean(job.sprint?.title);
+  const genericTitle = `${job.company}: ${creativeTarget} study`;
+  const deliverables = [...new Set([...(job.sprint?.deliverables ?? []).map(clean), ...proofTargets.map(label => `${label} proof`)].filter(Boolean))].slice(0, 4);
+  return {
+    id: `${job.id}:${job.sourceFingerprint}`,
+    status: "planned",
+    target: `${job.title} / ${job.company}`,
+    title: !seededTitle || seededTitle === `${job.company} proof sprint` ? genericTitle : seededTitle,
+    objective: clean(job.sprint?.brief) || `Build one focused, self-initiated concept for ${job.title} at ${job.company}.`,
+    thesis: `Show how a ${job.title} could turn ${creativeTarget.toLowerCase()} into a clear, repeatable creative system for ${job.company}.`,
+    deliverables,
+    proofTargets,
+    disclaimer: "Planned self-initiated work. Not client work and not completed evidence."
+  };
+}
+
+function packetNarrative(job, profile, evidence, experience, project) {
+  const { title, company } = job;
   const headline = (clean(profile.headline) || title).replace(/[.!?]+$/, "");
   const lead = clean(experience[0]?.achievement).replace(/[.!?]+$/, "");
   const facts = evidence.map(item => clean(item.text).replace(/^I\s+/i, "").replace(/[.!?]+$/, "")).filter(Boolean);
   const proof = [...new Set([lead, ...facts])].filter(Boolean).slice(0, 3);
   const summary = `${headline}. ${lead ? `${lead}. ` : ""}${facts.length ? `Current verified practice: ${facts.slice(0, 2).join("; ")}. ` : ""}Targeting the ${title} role.`;
   const coverNote = `I'm applying for the ${title} role at ${company}. Relevant verified evidence: ${proof.length ? proof.join("; ") : "not complete yet"}. Planned proof is clearly labeled, and I am ready to build it.`;
-  return { summary, coverNote };
+  const signature = clean(profile.name) || "George";
+  const proofLine = proof.length ? `Relevant verified evidence: ${proof.slice(0, 2).join("; ")}.` : "I am still completing the evidence for this direction.";
+  const projectLine = `I mapped a planned, self-initiated concept called “${project.title}” to show how I would approach ${project.proofTargets[0] || "the role's core outcome"}. It is not client work or a completed claim.`;
+  const outreach = {
+    subject: `${company} ${title} — role-specific idea`,
+    recruiter: `Hi [Name],\n\nI'm reaching out about the ${title} role at ${company}. ${headline}. ${proofLine} ${projectLine}\n\nWould it be useful if I sent the animated project plan and tailored portfolio page?\n\n${signature}`,
+    hiringManager: `Hi [Name],\n\nI studied the ${title} brief at ${company} and turned its clearest proof gap into a focused project plan: “${project.title}.” ${project.objective} ${proofLine}\n\nThe concept is clearly labeled as planned, self-initiated work. If the direction is relevant, I would value 15 minutes to learn which outcome matters most to your team.\n\n${signature}`,
+    followUp: `Hi [Name],\n\nFollowing up on the ${title} role at ${company}. I prepared a role-specific, self-initiated plan for “${project.title}” and can send the animated brief if useful. No pressure if timing has changed.\n\n${signature}`
+  };
+  return { summary, coverNote, outreach };
 }
 
 export function scoreJob(job, profile = initialProfile) {
@@ -449,7 +478,8 @@ export function buildPacket(job, profile = initialProfile) {
     .sort((a, b) => relevance(b.achievement) - relevance(a.achievement));
   const skills = [...new Set((profile.skills ?? []).map(clean).filter(Boolean))]
     .sort((a, b) => relevance(b) - relevance(a));
-  const { summary, coverNote } = packetNarrative(normalized.title, normalized.company, profile, evidence, experience);
+  const projectBrief = buildProjectBrief(normalized, fit.missing);
+  const { summary, coverNote, outreach } = packetNarrative(normalized, profile, evidence, experience, projectBrief);
   return {
     jobId: normalized.id,
     custom: normalized.custom,
@@ -475,10 +505,46 @@ export function buildPacket(job, profile = initialProfile) {
       sourceId: fact.id
     })),
     missingProof: fit.missing.map(signal => signal.label),
-    portfolioSprint: normalized.sprint,
+    projectBrief,
+    portfolioSprint: projectBrief,
     coverNote,
+    outreach,
     truthNotice: "Resume achievements are copied from saved work history; evidence notes are copied from saved source facts. Planned work is not experience until completed."
   };
+}
+
+export function validateArtifactUrl(value) {
+  try {
+    const url = new URL(clean(value));
+    if (url.protocol !== "https:") throw new Error();
+    return url.toString();
+  } catch { throw new Error("Use an HTTPS artifact link."); }
+}
+
+export function encodePortfolioBrief(packet, project = {}) {
+  const brief = {
+    ...packet.projectBrief,
+    status: project.status || packet.projectBrief.status,
+    artifactUrl: project.artifactUrl ? validateArtifactUrl(project.artifactUrl) : ""
+  };
+  const payload = JSON.stringify({ version: 1, company: packet.company, title: packet.title, brief });
+  const bytes = new TextEncoder().encode(payload);
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function decodePortfolioBrief(value) {
+  if (!value || value.length > 6000) return null;
+  try {
+    const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+    const bytes = Uint8Array.from(atob(padded), character => character.charCodeAt(0));
+    const payload = JSON.parse(new TextDecoder().decode(bytes));
+    const brief = payload?.brief;
+    if (payload?.version !== 1 || !clean(payload.company) || !clean(payload.title) || !brief || !clean(brief.title) || !clean(brief.objective)) return null;
+    if (!["planned", "in-progress", "completed"].includes(brief.status) || !Array.isArray(brief.deliverables) || brief.deliverables.length > 8 || brief.deliverables.some(item => typeof item !== "string" || item.length > 240)) return null;
+    if (brief.artifactUrl) brief.artifactUrl = validateArtifactUrl(brief.artifactUrl);
+    if (brief.status === "completed" && !brief.artifactUrl) return null;
+    return payload;
+  } catch { return null; }
 }
 
 function hashString(value) {
@@ -532,9 +598,29 @@ export function validatePacket(packet, profile) {
   if (packet.resume.name !== clean(profile?.name) || packet.resume.email !== clean(profile?.email) || packet.resume.phone !== clean(profile?.phone) || packet.resume.location !== clean(profile?.location) || packet.resume.headline !== (clean(profile?.headline) || packet.title)) throw new Error("Resume contact details changed. Rebuild the packet.");
   const savedSkills = new Set((profile?.skills ?? []).map(clean));
   if (packet.resume.skills.some(skill => !savedSkills.has(skill))) throw new Error("A resume skill is not in the saved profile.");
-  const narrative = packetNarrative(packet.title, packet.company, profile, packet.evidenceNotes, packet.resume.experience);
+  if (!packet.projectBrief || packet.projectBrief.status !== "planned" || packet.projectBrief.target !== `${packet.title} / ${packet.company}` || packet.projectBrief.disclaimer !== "Planned self-initiated work. Not client work and not completed evidence.") throw new Error("Project brief changed. Rebuild the packet.");
+  const narrative = packetNarrative(packet, profile, packet.evidenceNotes, packet.resume.experience, packet.projectBrief);
   if (packet.summary !== narrative.summary || packet.resume.summary !== narrative.summary || packet.coverNote !== narrative.coverNote) throw new Error("Packet narrative changed. Rebuild it from saved evidence.");
+  if (JSON.stringify(packet.outreach) !== JSON.stringify(narrative.outreach)) throw new Error("Outreach narrative changed. Rebuild it from saved evidence.");
   return true;
+}
+
+export function applicationAttention(job, application, profile, now = new Date()) {
+  const reasons = [];
+  const add = (code, message) => reasons.push({ code, message });
+  if (job.listed === false && application.status !== "submitted") add("listing-closed", "Official listing closed.");
+  if (job.listed === null && application.status !== "discovered" && application.status !== "submitted") add("source-unverified", "Confirm this imported listing.");
+  if (application.packet && application.packet.sourceFingerprint !== job.sourceFingerprint) add("source-changed", "Official listing changed; rebuild the packet.");
+  if (application.project?.sourceFingerprint && application.project.sourceFingerprint !== job.sourceFingerprint) add("project-stale", "The project plan predates a listing change.");
+  if (application.packet && application.outreach?.packetFingerprint && application.outreach.packetFingerprint !== packetFingerprint(application.packet)) add("outreach-stale", "Outreach predates the current packet.");
+  if (application.status === "drafted") {
+    try { validatePacket(application.packet, profile); }
+    catch (problem) { add("packet-blocked", problem.message); }
+  }
+  if (application.project?.status === "in-progress" && !application.project.artifactUrl) add("project-active", "Finish the project or attach its artifact.");
+  if (application.outreach?.replyReceivedAt && !application.outreach.replyHandledAt) add("reply", "A reply needs your response.");
+  else if (application.outreach?.followUpAt && !application.outreach?.replyReceivedAt && new Date(`${application.outreach.followUpAt}T23:59:59`) <= now) add("follow-up", "Outreach follow-up is due.");
+  return { needed: reasons.length > 0, reasons };
 }
 
 export function transitionApplication(application, nextStatus, fingerprint, profile, sourceFingerprint) {

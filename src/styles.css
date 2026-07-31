@@ -890,6 +890,14 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .missionStats article span,
 .syncStatus { color: var(--muted); font: 700 10px/1.3 var(--mono); text-transform: uppercase; }
 .syncStatus { border-right: 0; justify-content: center; }
+.attentionStrip {
+  width: 100%; min-height: 58px; margin-top: 12px; padding: 14px 18px; border: 1px solid rgba(255,98,64,.3); border-radius: var(--radius);
+  display: grid; grid-template-columns: 160px 120px 1fr; align-items: center; gap: 18px; color: var(--ink); text-align: left;
+  background: linear-gradient(100deg, rgba(255,98,64,.12), rgba(238,104,182,.05), #161412); box-shadow: inset 0 1px rgba(255,255,255,.05);
+}
+.attentionStrip span, .attentionStrip small { color: #aaa29a; font: 700 9px/1.3 var(--mono); text-transform: uppercase; }
+.attentionStrip strong { color: var(--coral); font-size: 13px; }
+.attentionStrip:disabled { border-color: var(--line); opacity: .7; cursor: default; background: var(--surface); }
 .workspaceGrid {
   margin-top: 12px;
   display: grid;
@@ -974,6 +982,7 @@ textarea:focus { border-color: var(--coral); box-shadow: 0 0 0 3px rgba(255,98,6
 .stageTag { color: var(--coral); }
 .stage-approved { color: var(--ice); }
 .stage-submitted { color: #cfec9d; }
+.stageTag.needsAttention { color: #ffb4a5; }
 .sourceState { color: #918a82; text-align: right; }
 .jobCard > strong { margin-top: 28px; font: 400 26px/.98 var(--serif); letter-spacing: -.04em; }
 .jobCompany { margin-top: 7px; color: var(--coral); font-size: 13px; font-weight: 700; }
@@ -1052,6 +1061,18 @@ textarea:focus { border-color: var(--coral); box-shadow: 0 0 0 3px rgba(255,98,6
 .sprintBlock h4 { margin-top: 10px; color: var(--ink) !important; font: 400 30px/.98 var(--serif) !important; text-transform: none !important; }
 .sprintBlock > p:not(:first-child) { font-family: var(--sans); font-weight: 400; text-transform: none; }
 .sprintBlock strong { display: block; margin-top: 18px; color: var(--coral); font: 700 9px/1.2 var(--mono); text-transform: uppercase; }
+.workflowGrid { margin-top: 34px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.packet > .workflowGrid > section { margin: 0; }
+.projectThesis { color: #e1dad2 !important; }
+.outreachBlock { padding: 26px; border: 1px solid var(--line); border-radius: 14px; background: #191714; }
+.outreachBlock > p:first-child { color: #999189; font: 700 10px/1.2 var(--mono); text-transform: uppercase; }
+.outreachBlock h4 { margin-top: 10px; font: 400 30px/.98 var(--serif); letter-spacing: -.04em; }
+.workflowStatus { display: block; margin-top: 18px; color: var(--ice); font: 700 9px/1.2 var(--mono); text-transform: uppercase; }
+.outreachBlock details { margin-top: 12px; border-top: 1px solid var(--line); }
+.outreachBlock summary { min-height: 46px; display: flex; align-items: center; color: #d4cdc5; cursor: pointer; font-size: 12px; }
+.outreachBlock pre { max-height: 260px; padding: 16px; overflow: auto; border-radius: 10px; color: #c8c0b8; white-space: pre-wrap; font: 400 12px/1.55 var(--sans); background: #11110f; }
+.detailAttention { padding: 16px clamp(24px, 3vw, 42px); border-bottom: 1px solid rgba(255,98,64,.25); display: flex; gap: 18px; color: #cfc7bf; background: rgba(255,98,64,.08); font-size: 12px; line-height: 1.45; }
+.detailAttention strong { flex: 0 0 auto; color: var(--coral); font: 700 9px/1.4 var(--mono); text-transform: uppercase; }
 .truthNotice { margin-top: 24px; color: #9e968e; font-size: 11px; line-height: 1.5; }
 .packetUtilities { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 8px; }
 .detailActions {
@@ -1097,6 +1118,8 @@ textarea:focus { border-color: var(--coral); box-shadow: 0 0 0 3px rgba(255,98,6
 .formMessage { margin-top: 10px; color: #9d968e; font-size: 11px; line-height: 1.45; }
 .formMessage { min-height: 1.2em; color: var(--danger); }
 .agentDialog footer { margin-top: 22px; display: flex; justify-content: flex-end; gap: 8px; }
+.agentDialog .checkLabel { min-height: 46px; align-content: center; grid-template-columns: auto 1fr; }
+.agentDialog .checkLabel input { width: 20px; min-height: 20px; }
 .compactDialog { width: min(520px, calc(100% - 24px)); }
 .toast {
   position: fixed;
@@ -1285,6 +1308,8 @@ textarea:focus { border-color: var(--coral); box-shadow: 0 0 0 3px rgba(255,98,6
   .missionStats article:nth-child(2) { border-right: 0; }
   .missionStats article:nth-child(3),
   .missionStats article:nth-child(4) { border-top: 1px solid var(--line); }
+  .attentionStrip { grid-template-columns: 1fr auto; }
+  .attentionStrip small { grid-column: 1 / -1; }
   .workspaceGrid { grid-template-columns: 1fr; }
   .filterPanel { grid-column: auto; grid-template-columns: 1fr; }
   .filterPanel > label { margin-top: 8px; }
@@ -1303,6 +1328,8 @@ textarea:focus { border-color: var(--coral); box-shadow: 0 0 0 3px rgba(255,98,6
   .jobFacts div:nth-child(3) { padding: 15px 0; border-left: 0; border-bottom: 1px solid var(--line); }
   .fitReadout > div + div,
   .proofGrid section + section { border-left: 0; border-top: 1px solid var(--line); }
+  .workflowGrid { grid-template-columns: 1fr; }
+  .detailAttention { flex-direction: column; gap: 6px; }
   .fitReadout > div { min-height: 150px; }
   .detailActions { justify-content: stretch; flex-wrap: wrap; }
   .detailActions .primaryCompact,

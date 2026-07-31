@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#11110f">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <title>Command Center - Build Value</title>
-    <link rel="stylesheet" href="styles.css?v=20260730-2">
+    <link rel="stylesheet" href="styles.css?v=20260731-1">
   </head>
   <body class="agentPage">
     <a class="skipLink" href="#workspace">Skip to workspace</a>
@@ -42,6 +42,10 @@
         <div class="syncStatus" id="syncStatus" role="status">Verified snapshot loaded</div>
       </section>
 
+      <button class="attentionStrip" id="attentionStrip" type="button">
+        <span>Attention queue</span><strong id="attentionCount">0 roles</strong><small id="attentionSummary">No immediate follow-ups</small>
+      </button>
+
       <div class="workspaceGrid">
         <aside class="filterPanel" aria-label="Opportunity filters">
           <div class="filterIntro">
@@ -61,6 +65,7 @@
           <label for="stageFilter">Pipeline stage</label>
           <select id="stageFilter">
             <option value="all">All stages</option>
+            <option value="attention">Needs attention</option>
             <option value="discovered">Discovered</option>
             <option value="shortlisted">Shortlisted</option>
             <option value="drafted">Drafted</option>
@@ -156,7 +161,43 @@
       </form>
     </dialog>
 
+    <dialog id="projectDialog" class="agentDialog compactDialog">
+      <form method="dialog" id="projectForm">
+        <header><div><p>Proof workspace</p><h2>Complete project</h2></div><button type="button" class="dialogClose" data-close aria-label="Close project form">Close</button></header>
+        <input type="hidden" name="jobId" id="projectJobId">
+        <label for="projectArtifact">Published HTTPS artifact</label>
+        <input id="projectArtifact" name="artifactUrl" type="url" inputmode="url" required placeholder="https://your-portfolio.com/project">
+        <p class="fieldHelp">Completion stays blocked until a real artifact is linked. It will be labeled self-initiated, not client work.</p>
+        <p class="formMessage" id="projectMessage" role="alert"></p>
+        <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Mark completed</button></footer>
+      </form>
+    </dialog>
+
+    <dialog id="outreachDialog" class="agentDialog">
+      <form method="dialog" id="outreachForm">
+        <header><div><p>Human-reviewed outreach</p><h2>Track the conversation</h2></div><button type="button" class="dialogClose" data-close aria-label="Close outreach form">Close</button></header>
+        <input type="hidden" name="jobId" id="outreachJobId">
+        <div class="dialogGrid">
+          <label for="outreachName">Contact name<input id="outreachName" name="contactName" autocomplete="name" placeholder="Optional"></label>
+          <label for="outreachEmail">Contact email<input id="outreachEmail" name="contactEmail" type="email" autocomplete="email" required></label>
+        </div>
+        <div class="dialogGrid">
+          <label for="outreachSent">Sent date<input id="outreachSent" name="sentAt" type="date" required></label>
+          <label for="outreachFollowUp">Follow-up date<input id="outreachFollowUp" name="followUpAt" type="date" required></label>
+        </div>
+        <div class="dialogGrid">
+          <label for="outreachReplyDate">Reply received<input id="outreachReplyDate" name="replyReceivedAt" type="date"></label>
+          <label class="checkLabel" for="outreachHandled"><input id="outreachHandled" name="replyHandled" type="checkbox"> Reply handled</label>
+        </div>
+        <label for="outreachReplyNote">Reply or next-step note</label>
+        <textarea id="outreachReplyNote" name="replyNote" rows="4" placeholder="Interview request, question, pass, or next action"></textarea>
+        <p class="fieldHelp">This records your state only. The website does not read or send Gmail.</p>
+        <p class="formMessage" id="outreachMessage" role="alert"></p>
+        <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Save outreach</button></footer>
+      </form>
+    </dialog>
+
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-    <script type="module" src="job-agent.js?v=20260730-2"></script>
+    <script type="module" src="job-agent.js?v=20260731-1"></script>
   </body>
 </html>
