@@ -142,11 +142,12 @@ function renderList() {
 
 function packetMarkup(packet) {
   const resume = packet.resume;
+  const hasContact = Boolean(resume.email || resume.phone);
   const contact = [resume.email, resume.phone, resume.location].filter(Boolean).map(escapeHtml).join(" · ");
   return `<div class="packet" data-packet>
     <div class="packetHeader"><div><p>Application packet</p><h3>${escapeHtml(packet.title)} / ${escapeHtml(packet.company)}</h3></div><span>Fingerprint ${escapeHtml(packetFingerprint(packet))}</span></div>
     <section><h4>Positioning summary</h4><p>${escapeHtml(packet.summary)}</p></section>
-    <section class="resumePreview"><h4>ATS resume</h4><h3>${escapeHtml(resume.name)}</h3>${contact ? `<p>${contact}</p>` : `<p class="packetWarning">Add an email or phone number before approval.</p>`}<strong>${escapeHtml(resume.headline)}</strong><p>${escapeHtml(resume.summary)}</p>
+    <section class="resumePreview"><h4>ATS resume</h4><h3>${escapeHtml(resume.name)}</h3>${contact ? `<p>${contact}</p>` : ""}${hasContact ? "" : `<p class="packetWarning">Add an email or phone number before approval.</p>`}<strong>${escapeHtml(resume.headline)}</strong><p>${escapeHtml(resume.summary)}</p>
       ${resume.skills.length ? `<h5>Skills</h5><p>${resume.skills.map(escapeHtml).join(" · ")}</p>` : ""}
       <h5>Experience</h5>${resume.experience.length ? `<ul>${resume.experience.map(item => `<li><strong>${escapeHtml(item.role)} / ${escapeHtml(item.company)}</strong><span>${escapeHtml(item.dates)}</span><p>${escapeHtml(item.achievement)}</p></li>`).join("")}</ul>` : `<p class="packetWarning">Add at least one real work-history achievement in Profile facts before approval.</p>`}
       ${resume.education.length ? `<h5>Education</h5><ul>${resume.education.map(item => `<li><strong>${escapeHtml(item.credential)} / ${escapeHtml(item.school)}</strong><span>${escapeHtml(item.year)}</span></li>`).join("")}</ul>` : ""}
@@ -184,7 +185,7 @@ function actionMarkup(job, app) {
   if (app.status === "shortlisted") return `<button type="button" class="quietButton" data-action="unshortlist">Remove</button><button type="button" class="primaryCompact" data-action="draft">Build application packet</button>`;
   if (app.status === "drafted") {
     const ready = app.packet?.evidenceNotes?.length && app.packet?.resume?.experience?.length && app.packet.resume.name && (app.packet.resume.email || app.packet.resume.phone);
-    return `<button type="button" class="quietButton" data-action="back-shortlist">Back to shortlist</button><button type="button" class="primaryCompact" data-action="approve"${ready ? "" : " disabled title=\"Add verified facts and work history first\""}>Approve exact packet</button>`;
+    return `<button type="button" class="quietButton" data-action="back-shortlist">Back to shortlist</button><button type="button" class="primaryCompact" data-action="approve"${ready ? "" : " disabled title=\"Add contact details, verified facts, and work history first\""}>Approve exact packet</button>`;
   }
   if (app.status === "approved") return `<button type="button" class="quietButton" data-action="redraft">Reopen packet</button>${job.custom ? "" : `<a class="quietButton buttonLink" href="portfolio.html?job=${encodeURIComponent(job.id)}">Animated proof page</a>`}<button type="button" class="primaryCompact" data-action="open-application">Open official application</button><button type="button" class="quietButton" data-action="record-receipt">Record submitted</button>`;
   return `<span class="submittedReceipt">Submitted ${escapeHtml(app.receipt?.date ?? "")}${app.receipt?.reference ? ` / ${escapeHtml(app.receipt.reference)}` : ""}</span><a class="quietButton buttonLink" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">View official listing</a>`;
