@@ -15,8 +15,8 @@ import {
   transitionApplication,
   validateArtifactUrl,
   validatePacket
-} from "./job-core.js?v=20260731-1";
-import { discoverJobs } from "./worker.js?v=20260731-1";
+} from "./job-core.js?v=20260731-2";
+import { discoverJobs } from "./worker.js?v=20260731-2";
 
 const STORAGE_KEY = "build-value-state-v1";
 const seedOrder = new Map(seedJobs.map((job, index) => [job.id, index]));
@@ -67,7 +67,7 @@ function readState() {
 }
 
 let state = readState();
-let jobs = dedupeJobs([...seedJobs, ...state.feedJobs, ...state.customJobs]);
+let jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
 
 function saveState() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -305,13 +305,14 @@ async function refreshOfficialFeeds({ silent = false } = {}) {
         signals: currentSignals.length ? currentSignals : job.signals,
         verifiedAt: update.checkedAt
       });
+      const prior = priorJobs.get(job.id) ?? job;
       const application = applicationFor(job.id);
-      if (["drafted", "approved"].includes(application.status) && (job.sourceFingerprint !== next.sourceFingerprint || (next.listed === false && job.listed !== false))) {
+      if (["drafted", "approved"].includes(application.status) && (prior.sourceFingerprint !== next.sourceFingerprint || (next.listed === false && prior.listed !== false))) {
         state.applications[job.id] = clearPacket(application);
       }
       return next;
     });
-    state.feedJobs = (data.discoveries ?? []).map(role => {
+    const discoveries = (data.discoveries ?? []).map(role => {
       const signals = signalsFromDescription(role.descriptionPlain);
       const next = normalizeJob({
         ...role,
@@ -334,12 +335,13 @@ async function refreshOfficialFeeds({ silent = false } = {}) {
       state.applications[next.id] ??= { status: "discovered", approvedFingerprint: null };
       return next;
     });
-    jobs = dedupeJobs([...fixedJobs, ...state.feedJobs]);
+    state.feedJobs = dedupeJobs([...fixedJobs.filter(job => !job.custom), ...discoveries]);
+    jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
     state.lastSync = data.checkedAt;
     saveState();
     $("#syncStatus").textContent = `Official feeds checked ${formatDate(data.checkedAt)}${data.providers?.failed ? `; ${data.providers.failed} unavailable` : ""}`;
     render();
-    if (!silent) toast(`Official feeds refreshed. ${state.feedJobs.length} additional matches found.`);
+    if (!silent) toast(`Official feeds refreshed. ${discoveries.length} additional matches found.`);
   } catch {
     $("#syncStatus").textContent = "Verified snapshot shown. Live refresh unavailable.";
     if (!silent) toast("Live refresh is unavailable. The verified snapshot remains visible.");
