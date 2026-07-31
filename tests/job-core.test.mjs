@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applicationAttention,
+  applicationMomentum,
+  buildFollowUpCalendar,
   buildPacket,
   canonicalizeUrl,
   createInitialState,
@@ -43,15 +45,38 @@ test("scores from source facts, fingerprints the packet, and guards submission",
   assert.match(packet.summary, /Built creative AI workflows/);
   assert.match(packet.truthNotice, /source fact/i);
   assert.equal(packet.projectBrief.target, "Motion Designer, Paid Social (Contract) / Suno");
+  assert.equal(packet.projectBrief.storyboard.length, 4);
+  assert.match(packet.projectBrief.valueHypothesis, /first two seconds/i);
   assert.match(packet.projectBrief.disclaimer, /not client work/i);
   assert.match(packet.outreach.recruiter, /planned, self-initiated concept/i);
   assert.match(packet.outreach.hiringManager, /Suno/);
   const runlayerPacket = buildPacket(seedJobs.find(job => job.company === "Runlayer"), profile);
   assert.notEqual(packet.projectBrief.id, runlayerPacket.projectBrief.id);
   assert.notEqual(packet.projectBrief.title, runlayerPacket.projectBrief.title);
+  const runwayPacket = buildPacket(seedJobs.find(job => job.company === "Runway"), profile);
+  assert.ok(runwayPacket.projectBrief.proofTargets.every(target => !/years/i.test(target)));
+  assert.ok(runwayPacket.projectBrief.nonBuildableGates.some(target => /years/i.test(target)));
   const portable = decodePortfolioBrief(encodePortfolioBrief(packet, { status: "completed", artifactUrl: "https://example.com/suno-case" }));
   assert.equal(portable.brief.status, "completed");
   assert.equal(portable.brief.artifactUrl, "https://example.com/suno-case");
+
+  const completedPacket = buildPacket(suno, profile, {
+    status: "completed",
+    artifactUrl: "https://example.com/suno-case",
+    completedDeliverables: packet.projectBrief.deliverables,
+    sourceFingerprint: packet.sourceFingerprint
+  });
+  assert.notEqual(packetFingerprint(packet), packetFingerprint(completedPacket));
+  assert.match(completedPacket.outreach.hiringManager, /I completed a self-initiated concept/i);
+  assert.match(completedPacket.outreach.hiringManager, /https:\/\/example.com\/suno-case/);
+  assert.equal(transitionApplication({ status: "drafted", packet: completedPacket }, "approved", packetFingerprint(completedPacket), profile, completedPacket.sourceFingerprint).status, "approved");
+
+  assert.equal(applicationMomentum(suno, { status: "drafted", packet, project: { status: "planned" } }, profile).next.code, "start-project");
+  assert.equal(applicationMomentum(suno, { status: "drafted", packet, project: { status: "in-progress", completedDeliverables: [packet.projectBrief.deliverables[0]] } }, profile).next.code, "build-project");
+  assert.equal(applicationMomentum(suno, { status: "drafted", packet: completedPacket, project: { status: "completed", artifactUrl: "https://example.com/suno-case", completedDeliverables: packet.projectBrief.deliverables } }, profile).next.code, "record-outreach");
+  const calendar = buildFollowUpCalendar(suno, { followUpAt: "2026-08-04" }, new Date("2026-07-31T12:00:00Z"));
+  assert.match(calendar, /DTSTART:20260804T090000/);
+  assert.match(calendar, /BEGIN:VALARM/);
 
   const fingerprint = packetFingerprint(packet);
   let application = transitionApplication({ status: "discovered" }, "shortlisted");
@@ -87,6 +112,9 @@ test("normalizes tracking URLs and seeds a reload-safe pipeline", () => {
   assert.throws(() => canonicalizeUrl("javascript:alert(1)"), /HTTPS/i);
   assert.equal(decodePortfolioBrief("not-a-brief"), null);
   assert.equal(normalizeJob({ company: "Example", title: "Designer", url: "https://example.com/job", listed: null }).listed, null);
+  const imported = normalizeJob({ company: "Example", title: "Designer", url: "https://example.com/job", listed: null, custom: true });
+  assert.equal(applicationMomentum(imported, { status: "shortlisted" }, initialProfile).next.code, "verify-source");
+  assert.equal(applicationMomentum({ ...imported, listed: true }, { status: "shortlisted" }, initialProfile).next.code, "draft");
   assert.equal(proofTheme("Motion Designer, Paid Social"), "motion");
   assert.equal(proofTheme("Creative Director, Brand Campaigns"), "brand");
   assert.equal(proofTheme("Creative Producer, Mobile"), "production");
