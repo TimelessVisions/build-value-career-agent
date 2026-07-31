@@ -5,13 +5,12 @@ mkdirSync("dist/server", { recursive: true });
 mkdirSync("dist/client", { recursive: true });
 mkdirSync("dist/.openai", { recursive: true });
 cpSync("src/worker.js", "dist/server/index.js");
-cpSync("src/index.html", "dist/client/index.html");
-cpSync("src/styles.css", "dist/client/styles.css");
-cpSync("src/direction-engine.js", "dist/client/direction-engine.js");
-const assets = ["og.jpg", "visual-1.jpg", "visual-2.jpg", "visual-3.jpg", "visual-4.jpg", "visual-5.jpg", "visual-6.jpg"];
+const clientFiles = ["index.html", "agent.html", "portfolio.html", "styles.css", "site.js", "job-core.js", "job-agent.js", "portfolio.js", "worker.js"];
+for (const file of clientFiles) cpSync(`src/${file}`, `dist/client/${file}`);
+const assets = ["og.png", "favicon.svg"];
 for (const asset of assets) cpSync(`public/${asset}`, `dist/client/${asset}`);
 cpSync(".openai/hosting.json", "dist/.openai/hosting.json");
 
-for (const file of ["dist/server/index.js", "dist/client/index.html", "dist/client/styles.css", "dist/client/direction-engine.js", ...assets.map(asset => `dist/client/${asset}`), "dist/.openai/hosting.json"]) {
+for (const file of ["dist/server/index.js", ...clientFiles.map(file => `dist/client/${file}`), ...assets.map(asset => `dist/client/${asset}`), "dist/.openai/hosting.json"]) {
   if (!existsSync(file)) throw new Error(`Missing build output: ${file}`);
 }

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="description" content="Build Value command center for current creative AI jobs, truthful application packets, and proof sprints.">
+    <meta name="theme-color" content="#11110f">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <title>Command Center - Build Value</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body class="agentPage">
+    <a class="skipLink" href="#workspace">Skip to workspace</a>
+    <div class="grain" aria-hidden="true"></div>
+
+    <nav class="agentNav" aria-label="Command center navigation">
+      <a class="brand" href="index.html"><span class="brandGlyph" aria-hidden="true"></span>BUILD VALUE</a>
+      <div class="agentNavActions">
+        <a href="index.html">Cinematic view</a>
+        <button type="button" class="quietButton" data-open="profileDialog">Profile facts</button>
+      </div>
+    </nav>
+
+    <main class="commandShell" id="workspace">
+      <header class="commandHeader">
+        <div>
+          <p class="commandKicker">George's creative career agent</p>
+          <h1>Mission control</h1>
+          <p>Current roles, missing proof, truthful packets, and a human approval gate.</p>
+        </div>
+        <div class="commandActions">
+          <button type="button" class="quietButton" id="refreshJobs">Refresh official feeds</button>
+          <button type="button" class="primaryCompact" data-open="importDialog">Import a role</button>
+        </div>
+      </header>
+
+      <section class="missionStats" aria-label="Pipeline summary">
+        <article><strong id="liveCount">8</strong><span>official roles</span></article>
+        <article><strong id="shortlistCount">0</strong><span>shortlisted</span></article>
+        <article><strong id="packetCount">0</strong><span>packets drafted</span></article>
+        <article><strong id="submittedCount">0</strong><span>submitted</span></article>
+        <div class="syncStatus" id="syncStatus" role="status">Verified snapshot loaded</div>
+      </section>
+
+      <div class="workspaceGrid">
+        <aside class="filterPanel" aria-label="Opportunity filters">
+          <div class="filterIntro">
+            <h2>Opportunity map</h2>
+            <p>Fit means source-backed evidence coverage, not a mystery percentage.</p>
+          </div>
+          <label for="jobSearch">Search roles</label>
+          <input id="jobSearch" type="search" placeholder="Company, role, place">
+          <label for="arrangementFilter">Work arrangement</label>
+          <select id="arrangementFilter">
+            <option value="all">All arrangements</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="on-site">On-site</option>
+            <option value="flexible">Flexible</option>
+          </select>
+          <label for="stageFilter">Pipeline stage</label>
+          <select id="stageFilter">
+            <option value="all">All stages</option>
+            <option value="discovered">Discovered</option>
+            <option value="shortlisted">Shortlisted</option>
+            <option value="drafted">Drafted</option>
+            <option value="approved">Approved</option>
+            <option value="submitted">Submitted</option>
+          </select>
+          <div class="filterLegend">
+            <p><strong>Ready</strong> most core proof exists</p>
+            <p><strong>Bridge</strong> a focused build can close the gap</p>
+            <p><strong>Stretch</strong> a north-star role or major proof gap</p>
+          </div>
+        </aside>
+
+        <section class="opportunityPanel" aria-labelledby="opportunities-title" tabindex="-1">
+          <div class="panelHeading">
+            <h2 id="opportunities-title">Current opportunities</h2>
+            <span id="resultCount" aria-live="polite" aria-atomic="true">8 roles</span>
+          </div>
+          <div class="jobList" id="jobList">
+            <div class="jobSkeleton"></div><div class="jobSkeleton"></div><div class="jobSkeleton"></div>
+          </div>
+          <div class="emptyState" id="emptyState" hidden>
+            <strong>No roles match these filters.</strong>
+            <p>Clear a filter or import an official listing.</p>
+          </div>
+        </section>
+
+        <section class="detailPanel" id="jobDetail" aria-labelledby="detailTitle" tabindex="-1">
+          <div class="detailSkeleton"><span></span><span></span><span></span></div>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="profileDialog" class="agentDialog">
+      <form method="dialog" id="profileForm">
+        <header><div><p>Truth source</p><h2>Profile facts</h2></div><button type="button" class="dialogClose" data-close aria-label="Close profile facts">Close</button></header>
+        <label for="profileName">Name</label>
+        <input id="profileName" name="name" autocomplete="name" required>
+        <div class="dialogGrid">
+          <label for="profileEmail">Email<input id="profileEmail" name="email" type="email" autocomplete="email"></label>
+          <label for="profilePhone">Phone<input id="profilePhone" name="phone" type="tel" autocomplete="tel"></label>
+        </div>
+        <div class="dialogGrid">
+          <label for="profileLocation">Location<input id="profileLocation" name="location" autocomplete="address-level2"></label>
+          <label for="profileHeadline">Headline<input id="profileHeadline" name="headline"></label>
+        </div>
+        <label for="profileMission">Mission</label>
+        <textarea id="profileMission" name="mission" rows="2" required></textarea>
+        <label for="profileSkills">Skills, separated by commas or new lines</label>
+        <textarea id="profileSkills" name="skills" rows="3"></textarea>
+        <label for="profileExperience">Work history, one achievement per line</label>
+        <textarea id="profileExperience" name="experience" rows="6" placeholder="Role | Company | Dates | Achievement" aria-describedby="experienceHelp"></textarea>
+        <p class="fieldHelp" id="experienceHelp">Use exactly: Role | Company | Dates | Achievement. At least one real work-history achievement is required before approval.</p>
+        <label for="profileEducation">Education, one item per line</label>
+        <textarea id="profileEducation" name="education" rows="3" placeholder="Credential | School | Year"></textarea>
+        <label for="profileFacts">Verified facts, one per line</label>
+        <textarea id="profileFacts" name="facts" rows="8" required aria-describedby="factsHelp"></textarea>
+        <p class="fieldHelp" id="factsHelp">Paste defensible achievements with tools, dates, and impact where known. Editing facts clears approval. Data stays in this browser.</p>
+        <p class="formMessage" id="profileMessage" role="alert"></p>
+        <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Save facts</button></footer>
+      </form>
+    </dialog>
+
+    <dialog id="importDialog" class="agentDialog">
+      <form method="dialog" id="importForm">
+        <header><div><p>Official listing</p><h2>Import a role</h2></div><button type="button" class="dialogClose" data-close aria-label="Close import role">Close</button></header>
+        <label for="jobUrl">Official job URL</label>
+        <input id="jobUrl" name="url" type="url" inputmode="url" required placeholder="https://company.com/jobs/role">
+        <div class="dialogGrid">
+          <label for="jobTitle">Job title<input id="jobTitle" name="title" required></label>
+          <label for="jobCompany">Company<input id="jobCompany" name="company" required></label>
+        </div>
+        <label for="jobLocation">Location or arrangement</label>
+        <input id="jobLocation" name="location" required>
+        <label for="jobRequirements">Important requirements, one per line</label>
+        <textarea id="jobRequirements" name="requirements" rows="7" required></textarea>
+        <p class="fieldHelp">Manual imports are not fetched or verified. Confirm every field against the official link.</p>
+        <p class="formMessage" id="importMessage" role="alert"></p>
+        <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Import role</button></footer>
+      </form>
+    </dialog>
+
+    <dialog id="receiptDialog" class="agentDialog compactDialog">
+      <form method="dialog" id="receiptForm">
+        <header><div><p>Submission evidence</p><h2>Record receipt</h2></div><button type="button" class="dialogClose" data-close aria-label="Close receipt">Close</button></header>
+        <input type="hidden" name="jobId" id="receiptJobId">
+        <label for="receiptDate">Submission date</label>
+        <input type="date" name="date" id="receiptDate" required>
+        <label for="receiptReference">Confirmation or note</label>
+        <textarea name="reference" id="receiptReference" rows="4" required placeholder="Confirmation email, application ID, or note"></textarea>
+        <p class="formMessage" id="receiptMessage" role="alert"></p>
+        <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Record submitted</button></footer>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="job-agent.js"></script>
+  </body>
+</html>

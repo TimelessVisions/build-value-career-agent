@@ -1,0 +1,562 @@
+const VERIFIED_AT = "2026-07-30T16:00:00-04:00";
+
+export const initialProfile = {
+  name: "George Garkavyi",
+  email: "",
+  phone: "",
+  location: "Jersey City / New York",
+  headline: "Creative AI producer building toward creative direction",
+  mission: "Grow into a creative director through hands-on creative AI work.",
+  skills: ["Higgsfield", "FL Studio", "Creative AI workflows"],
+  experience: [],
+  education: [],
+  facts: [
+    {
+      id: "fact-higgsfield",
+      text: "I use Higgsfield for recent AI visual work.",
+      keywords: ["higgsfield", "ai video", "ai visuals", "visual storytelling", "creative ai"]
+    },
+    {
+      id: "fact-fl-studio",
+      text: "I use FL Studio for recent music and sound work.",
+      keywords: ["fl studio", "music production", "sound design", "audio"]
+    },
+    {
+      id: "fact-work-style",
+      text: "I work best behind the scenes, combining creativity with AI optimization.",
+      keywords: ["creative optimization", "ai workflows", "workflow optimization", "creative production", "behind the scenes"]
+    },
+    {
+      id: "fact-eligibility",
+      text: "I am authorized to work in the US and target Jersey City, Manhattan, and remote-capable roles.",
+      keywords: ["us work authorization", "new york", "jersey city", "remote"]
+    }
+  ]
+};
+
+export const seedJobs = [
+  {
+    id: "59f9c869-8a37-476c-8811-a62e470c3cd5",
+    board: "runlayer",
+    company: "Runlayer",
+    title: "Creative Director",
+    location: "Hybrid NYC / Remote (US timezones)",
+    arrangement: "Hybrid",
+    salary: "Not listed",
+    publishedAt: "2026-04-11T02:22:57.413Z",
+    verifiedAt: VERIFIED_AT,
+    url: "https://jobs.ashbyhq.com/runlayer/59f9c869-8a37-476c-8811-a62e470c3cd5",
+    growth: "Best direct-title bet",
+    summary: "Hands-on creative direction for an AI-agent company across product stories, web, motion, and launch work.",
+    alignment: ["Direct path toward creative leadership", "Behind-the-scenes product storytelling", "NYC and remote flexibility"],
+    signals: [
+      { label: "AI-native creative workflows", keywords: ["creative ai", "ai workflows"] },
+      { label: "Motion and video storytelling", keywords: ["ai video", "visual storytelling"] },
+      { label: "Creative production", keywords: ["creative production"] },
+      { label: "After Effects", keywords: ["after effects"] },
+      { label: "Figma", keywords: ["figma"] },
+      { label: "Vendor direction", keywords: ["vendor direction", "vendor management"] }
+    ],
+    sprint: {
+      title: "Agent launch film",
+      brief: "Create a 45-second launch film for a fictional AI agent with one visual system, one original score, and a shot-by-shot production rationale.",
+      deliverables: ["Higgsfield shot bible", "FL Studio score", "Launch cut and six-frame storyboard", "One-page creative system"]
+    }
+  },
+  {
+    id: "3da14a90-a4fb-47b9-a17e-7412a63882d4",
+    board: "suno",
+    company: "Suno",
+    title: "Motion Designer, Paid Social (Contract)",
+    location: "Remote, United States",
+    arrangement: "Remote",
+    salary: "$70-$90 per hour",
+    publishedAt: "2026-06-24T00:00:00.000Z",
+    verifiedAt: VERIFIED_AT,
+    url: "https://jobs.ashbyhq.com/suno/3da14a90-a4fb-47b9-a17e-7412a63882d4",
+    growth: "Portfolio-aligned stretch",
+    summary: "Music, AI, short-form motion, and performance iteration meet in one remote contract role.",
+    alignment: ["Music and AI overlap", "Remote", "Creative optimization is part of the work"],
+    signals: [
+      { label: "Music production", keywords: ["music production", "fl studio"] },
+      { label: "AI video workflows", keywords: ["higgsfield", "ai video"] },
+      { label: "Creative optimization", keywords: ["creative optimization", "workflow optimization"] },
+      { label: "After Effects", keywords: ["after effects"] },
+      { label: "Premiere or CapCut", keywords: ["premiere", "capcut"] },
+      { label: "Paid social performance evidence", keywords: ["paid social", "performance metrics"] }
+    ],
+    sprint: {
+      title: "Three hooks, one song",
+      brief: "Build three 15-second paid-social concepts for one fictional Suno release. Keep the offer fixed and vary only the opening visual and sonic hook.",
+      deliverables: ["Three Higgsfield motion cuts", "Original FL Studio sound bed", "Hook hypothesis sheet", "Measurement and iteration plan"]
+    }
+  },
+  {
+    id: "7c76f220-ba14-47bf-ae3c-ea397729a416",
+    board: "nen-creative",
+    company: "Nen Creative",
+    title: "Motion Designer",
+    location: "Remote, United States",
+    arrangement: "Remote",
+    salary: "Not listed",
+    publishedAt: "2026-05-15T00:00:00.000Z",
+    verifiedAt: VERIFIED_AT,
+    url: "https://jobs.ashbyhq.com/nen-creative/7c76f220-ba14-47bf-ae3c-ea397729a416",
+    growth: "Studio growth bet",
+    summary: "A remote studio role spanning 2D motion, UI, typography, and compositing with room to shape the practice.",
+    alignment: ["Remote creative studio", "Hands-on motion", "Opportunity to shape a growing practice"],
+    signals: [
+      { label: "Visual storytelling", keywords: ["visual storytelling", "ai visuals"] },
+      { label: "Creative production", keywords: ["creative production"] },
+      { label: "After Effects", keywords: ["after effects"] },
+      { label: "Typography and UI motion", keywords: ["typography", "ui motion"] },
+      { label: "3-5 years of motion work", keywords: ["3 years motion", "motion experience"] }
+    ],
+    sprint: {
+      title: "Motion identity system",
+      brief: "Create a modular motion identity for a fictional AI music label, then show how its type, UI, and transitions behave across three formats.",
+      deliverables: ["Motion principles", "Type animation study", "UI transition sequence", "30-second reel"]
+    }
+  },
+  {
+    id: "4ddb3bd4-d75e-4eca-9971-a07b21ecb4b2",
+    board: "merciv",
+    company: "Merciv",
+    title: "Brand Designer",
+    location: "SoHo, New York",
+    arrangement: "On-site",
+    salary: "$100,000-$110,000 plus equity",
+    publishedAt: "2026-07-09T00:00:00.000Z",
+    verifiedAt: VERIFIED_AT,
+    url: "https://jobs.ashbyhq.com/merciv/4ddb3bd4-d75e-4eca-9971-a07b21ecb4b2",
+    growth: "NYC brand-system bet",
+    summary: "An AI-native product company seeking hands-on brand, web, and motion craft with increasing systems ownership.",
+    alignment: ["AI-native company", "Hands-on brand growth", "Manhattan"],
+    signals: [
+      { label: "AI-native workflows", keywords: ["creative ai", "ai workflows"] },
+      { label: "Motion storytelling", keywords: ["ai video", "visual storytelling"] },
+      { label: "Brand systems", keywords: ["brand systems", "visual identity"] },
+      { label: "Typography", keywords: ["typography"] },
+      { label: "Web design", keywords: ["web design", "figma"] },
+      { label: "3+ years of brand work", keywords: ["3 years brand", "brand experience"] }
+    ],
+    sprint: {
+      title: "AI product launch kit",
+      brief: "Design a launch system for a fictional AI product that moves from one core brand rule into web, motion, social, and product surfaces.",
+      deliverables: ["Brand rule sheet", "Landing-page art direction", "Motion launch asset", "Channel adaptation grid"]
+    }
+  },
+  {
+    id: "5da4bb46-0bac-4e35-8731-9e182ad02bee",
+    board: "elevenlabs",
+    company: "ElevenLabs",
+    title: "Creative Producer, Mobile",
+    location: "Remote, United States (East preferred)",
+    arrangement: "Remote",
+    salary: "Not listed",
+    publishedAt: "2026-07-23T00:00:00.000Z",
+    verifiedAt: VERIFIED_AT,
+    url: "https://jobs.ashbyhq.com/elevenlabs/5da4bb46-0bac-4e35-8731-9e182ad02bee",
+    growth: "Best remote growth bet",
+    summary: "A creative producer role combining audio, image, video, AI workflows, and performance iteration for mobile growth.",
+    alignment: ["Audio and AI overlap", "Remote East Coast", "Creative systems plus optimization"],
+    signals: [
+      { label: "Audio production", keywords: ["audio", "sound design", "fl studio"] },
+      { label: "AI visual workflows", keywords: ["higgsfield", "ai visuals"] },
+      { label: "Workflow optimization", keywords: ["workflow optimization", "ai workflows"] },
+      { label: "Performance analytics", keywords: ["performance metrics", "creative analytics"] },
+      { label: "Figma and Adobe", keywords: ["figma", "after effects", "premiere"] },
+      { label: "5+ years of production", keywords: ["5 years", "production experience"] }
+    ],
+    sprint: {
+      title: "Voice feature growth system",
+      brief: "Create a mobile-first campaign for a fictional voice feature with three creative hypotheses and a production system that can scale variants quickly.",
+      deliverables: ["Three mobile cuts", "Original sound system", "Creative matrix", "Performance review template"]
+    }
+  },
+  {
+    id: "678d1162-e650-4d6d-9532-b287255c00fb",
+    board: "perplexity",
+    company: "Perplexity",
+    title: "Member of Creative Studio, Producer",
+    location: "New York / Remote US / San Francisco",
+    arrangement: "Flexible",
+    salary: "$180,000-$210,000 plus equity",
+    publishedAt: "2026-06-03T00:00:00.000Z",
+    verifiedAt: VERIFIED_AT,
+    url: "https://jobs.ashbyhq.com/perplexity/678d1162-e650-4d6d-9532-b287255c00fb",
+    growth: "Operations leadership bet",
+    summary: "The operational backbone for brand, motion, web, and creative production inside a frontier AI company.",
+    alignment: ["Behind-the-scenes ownership", "Frontier AI", "NYC or remote"],
+    signals: [
+      { label: "AI workflows", keywords: ["ai workflows", "creative ai"] },
+      { label: "Creative production", keywords: ["creative production", "behind the scenes"] },
+      { label: "Production operations", keywords: ["production operations"] },
+      { label: "Budgets and contracts", keywords: ["budgets", "contracts"] },
+      { label: "Vendor management", keywords: ["vendor management"] },
+      { label: "Shoot production", keywords: ["shoot production"] }
+    ],
+    sprint: {
+      title: "Creative operations case",
+      brief: "Plan a fictional two-day AI product shoot from brief to delivery. Show the budget, vendor plan, risk register, schedule, and final creative review path.",
+      deliverables: ["Production brief", "Budget and vendor sheet", "Risk register", "Delivery and review map"]
+    }
+  },
+  {
+    id: "spotify-growth-creative-2026",
+    company: "Spotify",
+    title: "Manager, Growth Creative Strategy & Optimization",
+    location: "New York",
+    arrangement: "Not stated",
+    salary: "$95,000-$135,000 plus equity",
+    publishedAt: null,
+    verifiedAt: VERIFIED_AT,
+    url: "https://www.lifeatspotify.com/jobs/manager-growth-creative-strategy-optimization-markets-subscribers",
+    growth: "Strategy stretch",
+    summary: "A senior individual-contributor role connecting music, creative strategy, automation, and measured multi-market growth.",
+    alignment: ["Music platform", "Creative optimization", "New York"],
+    signals: [
+      { label: "Music production context", keywords: ["music production", "fl studio"] },
+      { label: "Creative optimization", keywords: ["creative optimization", "workflow optimization"] },
+      { label: "Performance marketing", keywords: ["performance metrics", "paid social"] },
+      { label: "Dynamic creative automation", keywords: ["creative automation"] },
+      { label: "Multi-market campaigns", keywords: ["multi-market"] },
+      { label: "5+ years of growth creative", keywords: ["5 years", "growth creative"] }
+    ],
+    sprint: {
+      title: "Multi-market creative matrix",
+      brief: "Design a market-adaptation system for one fictional music subscription campaign. Keep the strategy stable while changing message, visual hook, and sound by audience.",
+      deliverables: ["Audience hypotheses", "Creative adaptation matrix", "Three market cuts", "Measurement plan"]
+    }
+  },
+  {
+    id: "0ea253c8-590b-4d5b-b72d-2ca08b2ee0e2",
+    board: "runway-ml",
+    company: "Runway",
+    title: "Creative Director",
+    location: "Remote, North America (NYC option)",
+    arrangement: "Remote",
+    salary: "$250,000-$290,000",
+    publishedAt: "2026-04-10T00:00:00.000Z",
+    verifiedAt: VERIFIED_AT,
+    url: "https://jobs.ashbyhq.com/runway-ml/0ea253c8-590b-4d5b-b72d-2ca08b2ee0e2",
+    growth: "North-star role",
+    northStar: true,
+    summary: "A player-coach role spanning brand, product, video, motion, copy, team leadership, and AI-native creative process.",
+    alignment: ["Exact long-term mission", "AI-native creative leadership", "Remote with NYC option"],
+    signals: [
+      { label: "AI video workflows", keywords: ["higgsfield", "ai video", "creative ai"] },
+      { label: "Creative systems", keywords: ["ai workflows", "workflow optimization"] },
+      { label: "Brand leadership", keywords: ["brand leadership"] },
+      { label: "Team leadership", keywords: ["team leadership"] },
+      { label: "Integrated campaigns", keywords: ["integrated campaigns"] },
+      { label: "8+ years of leadership", keywords: ["8 years", "creative leadership"] }
+    ],
+    sprint: {
+      title: "Integrated creative system",
+      brief: "Create one campaign idea for a fictional generative-video product, then prove how a creative director would guide brand, product, film, social, and team execution.",
+      deliverables: ["Creative brief", "Campaign film", "Product-story sequence", "Team critique and iteration system"]
+    }
+  }
+];
+
+const clean = value => String(value ?? "").trim();
+const lower = value => clean(value).toLowerCase();
+
+const signalCatalog = [
+  ["AI-native creative workflows", ["ai workflow", "generative ai", "ai-native", "ai native"]],
+  ["AI video workflows", ["ai video", "generative video", "video generation"]],
+  ["Motion and video storytelling", ["motion design", "motion graphics", "video storytelling", "visual storytelling"]],
+  ["Music and audio production", ["music production", "audio production", "sound design"]],
+  ["Creative optimization", ["creative optimization", "creative testing", "performance creative", "a/b testing"]],
+  ["Creative production", ["creative production", "producer", "production workflow"]],
+  ["After Effects", ["after effects"]],
+  ["Figma", ["figma"]],
+  ["Premiere or CapCut", ["premiere", "capcut"]],
+  ["Brand systems", ["brand system", "visual identity", "brand identity"]],
+  ["Typography", ["typography", "typographic"]],
+  ["Web design", ["web design", "landing page"]],
+  ["Performance analytics", ["performance metrics", "creative analytics", "conversion rate"]],
+  ["Vendor management", ["vendor management", "external vendor", "external partner"]],
+  ["Budgets and contracts", ["budget", "contract", "scope of work"]],
+  ["Shoot production", ["shoot production", "photo shoot", "video crew"]],
+  ["Team leadership", ["team leadership", "manage a team", "leading a team"]],
+  ["Integrated campaigns", ["integrated campaign", "cross-channel campaign"]],
+  ["Portfolio evidence", ["strong portfolio", "portfolio of", "motion reel", "design portfolio"]],
+  ["Paid social performance evidence", ["paid social", "meta ads", "tiktok ads", "performance creative"]]
+];
+
+export function canonicalizeUrl(value) {
+  const url = new URL(clean(value));
+  if (url.protocol !== "https:") throw new Error("Use an official HTTPS job URL.");
+  url.hash = "";
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(utm_|ref$|source$|gh_src$)/i.test(key)) url.searchParams.delete(key);
+  }
+  url.pathname = url.pathname.replace(/\/$/, "");
+  return url.toString();
+}
+
+export function signalsFromDescription(description) {
+  const text = lower(description);
+  const signals = signalCatalog
+    .filter(([, keywords]) => keywords.some(keyword => text.includes(keyword)))
+    .map(([label, keywords]) => ({ label, keywords }));
+  const years = [...text.matchAll(/\b(\d{1,2})\+?\s+years?\b/g)].map(match => Number(match[1])).filter(year => year >= 2 && year <= 15);
+  if (years.length) {
+    const minimum = Math.max(...years);
+    signals.push({ label: `${minimum}+ years of relevant experience`, keywords: [`${minimum} years`, `${minimum}+ years`] });
+  }
+  return signals.slice(0, 10);
+}
+
+export function normalizeJob(job) {
+  const title = clean(job.title);
+  const company = clean(job.company);
+  const url = canonicalizeUrl(job.url);
+  if (!title || !company) throw new Error("Job title and company are required.");
+  const rawSignals = Array.isArray(job.signals) ? job.signals : clean(job.requirements).split(/\n|,/).filter(Boolean);
+  const signals = rawSignals.map(signal => typeof signal === "string"
+    ? { label: clean(signal), keywords: [lower(signal)] }
+    : { label: clean(signal.label), keywords: (signal.keywords ?? []).map(lower) }
+  ).filter(signal => signal.label);
+  const normalized = {
+    id: clean(job.id) || `custom-${hashString(`${company}|${title}|${url}`)}`,
+    board: clean(job.board),
+    company,
+    title,
+    url,
+    location: clean(job.location) || "Not stated",
+    arrangement: clean(job.arrangement) || "Not stated",
+    salary: clean(job.salary) || "Not listed",
+    publishedAt: job.publishedAt || null,
+    verifiedAt: job.verifiedAt || new Date().toISOString(),
+    growth: clean(job.growth) || "Imported role",
+    summary: clean(job.summary) || "Imported from an official job listing.",
+    alignment: Array.isArray(job.alignment) ? job.alignment.map(clean).filter(Boolean) : [],
+    signals,
+    sprint: job.sprint ?? {
+      title: `${company} proof sprint`,
+      brief: `Build one focused case study that demonstrates the first three missing requirements for ${title}.`,
+      deliverables: signals.slice(0, 4).map(signal => signal.label)
+    },
+    northStar: Boolean(job.northStar),
+    listed: job.listed === null ? null : typeof job.listed === "boolean" ? job.listed : (job.custom ? null : true),
+    sourceFingerprint: clean(job.sourceFingerprint),
+    custom: Boolean(job.custom)
+  };
+  normalized.sourceFingerprint ||= jobSourceFingerprint(normalized);
+  return normalized;
+}
+
+export function dedupeJobs(jobs) {
+  const seen = new Set();
+  return jobs.map(normalizeJob).filter(job => {
+    const key = canonicalizeUrl(job.url);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function signalEvidence(signal, facts) {
+  return facts.filter(fact => {
+    const haystack = `${lower(fact.text)} ${(fact.keywords ?? []).map(lower).join(" ")}`;
+    return signal.keywords.some(keyword => keyword && haystack.includes(keyword));
+  });
+}
+
+function isHardGate(job, signal) {
+  const title = lower(job.title);
+  const label = lower(signal.label);
+  if (/\b\d{1,2}\+?\s*years\b|portfolio|reel/.test(label)) return true;
+  if (/motion|video|paid social/.test(title) && /after effects|premiere|capcut|paid social|performance evidence|motion and video/.test(label)) return true;
+  if (/brand|visual|product|web.*design|designer/.test(title) && /figma|brand system|typography|web design|portfolio/.test(label)) return true;
+  if (/producer|production/.test(title) && /vendor|budget|contract|shoot production|creative production/.test(label)) return true;
+  return /director|head|lead|manager/.test(title) && /team leadership|brand leadership|integrated campaign|vendor|budget|\byears\b/.test(label);
+}
+
+export function scoreJob(job, profile = initialProfile) {
+  const normalized = normalizeJob(job);
+  const matched = [];
+  const missing = [];
+  for (const signal of normalized.signals) {
+    const evidence = signalEvidence(signal, profile.facts ?? []);
+    (evidence.length ? matched : missing).push({ ...signal, evidence });
+  }
+  const coverage = normalized.signals.length ? matched.length / normalized.signals.length : 0;
+  const hardGateMatched = matched.filter(signal => isHardGate(normalized, signal));
+  const hardGateMissing = missing.filter(signal => isHardGate(normalized, signal));
+  const seniorMissing = hardGateMissing.some(signal => /years|leadership/.test(lower(signal.label)));
+  const classification = normalized.northStar || seniorMissing || hardGateMissing.length >= 2 || coverage < .25
+    ? "stretch"
+    : hardGateMissing.length === 1 || coverage < .55 || normalized.signals.length < 4 ? "bridgeable" : "ready";
+  return {
+    matched,
+    missing,
+    matchedCount: matched.length,
+    totalCount: normalized.signals.length,
+    coverage,
+    classification,
+    hardGateCount: hardGateMatched.length + hardGateMissing.length,
+    hardGateMatched: hardGateMatched.length,
+    hardGateMissing
+  };
+}
+
+export function rankJob(job, profile = initialProfile) {
+  const normalized = normalizeJob(job);
+  const fit = scoreJob(normalized, profile);
+  const missionTokens = new Set(lower(profile.mission).split(/[^a-z0-9]+/).filter(token => token.length >= 4));
+  const jobText = lower([normalized.title, normalized.growth, normalized.summary, ...normalized.alignment].join(" "));
+  const missionScore = [...missionTokens].filter(token => jobText.includes(token)).length + Number(normalized.northStar);
+  const place = `${normalized.arrangement} ${normalized.location}`;
+  const locationScore = /remote/i.test(place) ? 2 : /new york|nyc|manhattan|jersey city|new jersey/i.test(place) ? 1 : 0;
+  return [
+    normalized.listed === false ? 0 : 1,
+    ({ ready: 2, bridgeable: 1, stretch: 0 })[fit.classification],
+    fit.hardGateCount ? fit.hardGateMatched / fit.hardGateCount : 1,
+    fit.coverage,
+    missionScore,
+    locationScore,
+    Date.parse(normalized.publishedAt || 0) || 0
+  ];
+}
+
+export function buildPacket(job, profile = initialProfile) {
+  const normalized = normalizeJob(job);
+  const fit = scoreJob(normalized, profile);
+  const evidence = [...new Map(fit.matched.flatMap(signal => signal.evidence).map(fact => [fact.id, fact])).values()];
+  const capabilities = evidence.map(fact => clean(fact.text).replace(/^I\s+/i, "").replace(/\.$/, ""));
+  const summary = capabilities.length
+    ? `${profile.name}'s saved source facts include: ${capabilities.slice(0, 3).join("; ")}. This packet targets the ${normalized.title} role.`
+    : `${profile.name} needs source facts before this packet can be approved.`;
+  const evidenceSentence = capabilities.length ? capabilities.join("; ") : "No verified source facts yet";
+  const roleKeywords = normalized.signals.flatMap(signal => signal.keywords);
+  const relevance = value => roleKeywords.reduce((score, keyword) => score + Number(lower(value).includes(keyword)), 0);
+  const experience = (profile.experience ?? []).map(item => ({
+    sourceId: clean(item.id),
+    role: clean(item.role),
+    company: clean(item.company),
+    dates: clean(item.dates),
+    achievement: clean(item.achievement)
+  })).filter(item => item.sourceId && item.role && item.company && item.dates && item.achievement)
+    .sort((a, b) => relevance(b.achievement) - relevance(a.achievement));
+  const skills = [...new Set((profile.skills ?? []).map(clean).filter(Boolean))]
+    .sort((a, b) => relevance(b) - relevance(a));
+  return {
+    jobId: normalized.id,
+    custom: normalized.custom,
+    sourceUrl: normalized.url,
+    sourceFingerprint: normalized.sourceFingerprint,
+    company: normalized.company,
+    title: normalized.title,
+    summary,
+    resume: {
+      name: clean(profile.name),
+      email: clean(profile.email),
+      phone: clean(profile.phone),
+      location: clean(profile.location),
+      headline: clean(profile.headline) || normalized.title,
+      summary,
+      skills,
+      experience,
+      education: (profile.education ?? []).map(item => ({ sourceId: clean(item.id), credential: clean(item.credential), school: clean(item.school), year: clean(item.year) }))
+        .filter(item => item.sourceId && item.credential && item.school)
+    },
+    evidenceNotes: evidence.map(fact => ({
+      text: clean(fact.text),
+      sourceId: fact.id
+    })),
+    missingProof: fit.missing.map(signal => signal.label),
+    portfolioSprint: normalized.sprint,
+    coverNote: `I am interested in the ${normalized.title} role at ${normalized.company}. My current evidence includes: ${evidenceSentence}. I plan to build the missing proof directly and would welcome the chance to show the work, not overstate it.`,
+    truthNotice: "Resume achievements are copied from saved work history; evidence notes are copied from saved source facts. Planned work is not experience until completed."
+  };
+}
+
+function hashString(value) {
+  let hash = 2166136261;
+  for (const char of value) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+export function jobSourceFingerprint(job) {
+  return hashString(JSON.stringify([
+    clean(job.title),
+    clean(job.company),
+    clean(job.location),
+    clean(job.salary),
+    clean(job.url),
+    job.publishedAt ?? null,
+    (job.signals ?? []).map(signal => clean(signal.label))
+  ]));
+}
+
+// ponytail: local fingerprint detects edits; move signing server-side when external submission is automated.
+export function packetFingerprint(packet) {
+  return hashString(JSON.stringify(packet));
+}
+
+const transitions = {
+  discovered: ["shortlisted"],
+  shortlisted: ["discovered", "drafted"],
+  drafted: ["shortlisted", "approved"],
+  approved: ["drafted", "submitted"],
+  submitted: []
+};
+
+export function validatePacket(packet, profile) {
+  if (!packet || !Array.isArray(packet.evidenceNotes) || !packet.resume) throw new Error("Generate a packet before approval.");
+  canonicalizeUrl(packet.sourceUrl);
+  if (!clean(packet.sourceFingerprint)) throw new Error("Refresh the listing before approval.");
+  const facts = new Map((profile?.facts ?? []).map(fact => [fact.id, fact]));
+  for (const note of packet.evidenceNotes) {
+    const fact = facts.get(note.sourceId);
+    if (!fact || note.text !== clean(fact.text)) throw new Error("An evidence note is no longer supported by its source fact.");
+  }
+  if (!packet.evidenceNotes.length) throw new Error("Add verified facts before approval.");
+  if (!clean(packet.resume.name) || (!clean(packet.resume.email) && !clean(packet.resume.phone))) throw new Error("Add your name and at least one contact method before approval.");
+  const experience = new Map((profile?.experience ?? []).map(item => [item.id, item]));
+  if (!packet.resume.experience?.length) throw new Error("Add at least one verified work-history achievement before approval.");
+  for (const item of packet.resume.experience) {
+    const source = experience.get(item.sourceId);
+    if (!source || ["role", "company", "dates", "achievement"].some(key => clean(source[key]) !== item[key])) throw new Error("A resume achievement no longer matches its work-history source.");
+  }
+  if (packet.resume.name !== clean(profile?.name) || packet.resume.email !== clean(profile?.email) || packet.resume.phone !== clean(profile?.phone) || packet.resume.location !== clean(profile?.location)) throw new Error("Resume contact details changed. Rebuild the packet.");
+  const savedSkills = new Set((profile?.skills ?? []).map(clean));
+  if (packet.resume.skills.some(skill => !savedSkills.has(skill))) throw new Error("A resume skill is not in the saved profile.");
+  return true;
+}
+
+export function transitionApplication(application, nextStatus, fingerprint, profile, sourceFingerprint) {
+  const current = application?.status ?? "discovered";
+  if (!transitions[current]?.includes(nextStatus)) throw new Error(`Cannot move from ${current} to ${nextStatus}.`);
+  if (nextStatus === "approved") {
+    if (!fingerprint || fingerprint !== packetFingerprint(application.packet)) throw new Error("Generate the current packet before approval.");
+    validatePacket(application.packet, profile);
+    if (!sourceFingerprint || application.packet.sourceFingerprint !== sourceFingerprint) throw new Error("The official listing changed. Rebuild the packet before approval.");
+  }
+  if (nextStatus === "submitted") {
+    if (application.approvedFingerprint !== fingerprint || fingerprint !== packetFingerprint(application.packet)) throw new Error("The approved packet changed. Approve it again before submission.");
+    validatePacket(application.packet, profile);
+    if (!sourceFingerprint || application.packet.sourceFingerprint !== sourceFingerprint) throw new Error("The official listing changed. Review it before submission.");
+  }
+  return {
+    ...application,
+    status: nextStatus,
+    approvedFingerprint: nextStatus === "approved" ? fingerprint : nextStatus === "drafted" ? null : application.approvedFingerprint ?? null,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function createInitialState(profile = initialProfile) {
+  return {
+    profile: structuredClone(profile),
+    customJobs: [],
+    feedJobs: [],
+    applications: Object.fromEntries(seedJobs.map(job => [job.id, { status: "discovered", approvedFingerprint: null }])),
+    selectedId: seedJobs[0].id,
+    lastSync: null
+  };
+}
