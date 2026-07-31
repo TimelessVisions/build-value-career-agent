@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  approvalPayloadHash,
   applicationAttention,
   applicationMomentum,
   buildFollowUpCalendar,
@@ -8,12 +9,14 @@ import {
   canonicalizeUrl,
   createInitialState,
   decodePortfolioBrief,
+  deriveSystemBrief,
   encodePortfolioBrief,
   initialProfile,
   normalizeJob,
   packetFingerprint,
   proofTheme,
   rankJob,
+  resolveCommand,
   scoreJob,
   seedJobs,
   transitionApplication
@@ -121,4 +124,56 @@ test("normalizes tracking URLs and seeds a reload-safe pipeline", () => {
   const state = createInitialState();
   assert.equal(state.profile.name, "George Garkavyi");
   assert.equal(Object.keys(state.applications).length, seedJobs.length);
+});
+
+test("derives one global priority and resolves deterministic commands", () => {
+  const job = seedJobs.find(item => item.company === "Suno");
+  const profile = structuredClone(initialProfile);
+  profile.email = "test@example.com";
+  profile.experience = [{
+    id: "experience-command",
+    role: "Creative Producer",
+    company: "Independent",
+    dates: "2025-Present",
+    achievement: "Built creative AI workflows using Higgsfield and FL Studio."
+  }];
+  const packet = buildPacket(job, profile);
+  const completedProject = {
+    status: "completed",
+    artifactUrl: "https://example.com/proof",
+    completedDeliverables: packet.projectBrief.deliverables,
+    sourceFingerprint: packet.sourceFingerprint
+  };
+  const completedPacket = buildPacket(job, profile, completedProject);
+  const brief = application => deriveSystemBrief({ profile, applications: { [job.id]: application } }, [job], profile, new Date("2026-07-31T12:00:00Z"));
+
+  assert.equal(brief({ status: "submitted", outreach: { replyReceivedAt: "2026-07-31" } }).priority.id, "reply");
+  assert.equal(brief({ status: "submitted", outreach: { followUpAt: "2026-07-30" } }).priority.id, "follow-up");
+  assert.equal(brief({ status: "drafted", packet: {} }).priority.id, "profile");
+  assert.equal(deriveSystemBrief({ profile, applications: { [job.id]: { status: "shortlisted" } } }, [{ ...job, listed: false }], profile).priority.id, "verify-source");
+  assert.equal(brief({ status: "drafted", packet, project: { status: "in-progress", completedDeliverables: [] } }).priority.id, "build-project");
+  assert.equal(brief({ status: "drafted", packet: completedPacket, project: completedProject }).priority.id, "record-outreach");
+  assert.equal(brief({ status: "drafted", packet: completedPacket, project: completedProject, outreach: { sentAt: "2026-07-31", packetFingerprint: packetFingerprint(completedPacket) } }).priority.id, "approve");
+  assert.equal(brief({ status: "approved", packet: completedPacket, project: completedProject, outreach: { sentAt: "2026-07-31", packetFingerprint: packetFingerprint(completedPacket) } }).priority.id, "open-application");
+  assert.equal(brief({ status: "shortlisted" }).priority.id, "draft");
+  assert.equal(brief({ status: "discovered" }).priority.id, "shortlist");
+  assert.equal(deriveSystemBrief({ profile }, [], profile).priority.id, "refresh-feeds");
+  assert.equal(deriveSystemBrief({ profile, events: [{ id: "reply-1", type: "gmail.reply", severity: "urgent", status: "open", jobId: job.id, createdAt: "2026-07-31T12:00:00Z" }] }, [job], profile).priority.id, "reply");
+
+  const replyBrief = brief({ status: "submitted", outreach: { replyReceivedAt: "2026-07-31" } });
+  assert.deepEqual(Object.keys(replyBrief.vitals), ["qualifiedTargets", "activeProofCampaigns", "replies", "actionsDue"]);
+  assert.equal(replyBrief.mode, "interview");
+  assert.equal(replyBrief.priority.requiresApproval, false);
+
+  assert.equal(resolveCommand("show replies").command.id, "show-interview");
+  assert.equal(resolveCommand("continue Suno proof", [job]).command.jobId, job.id);
+  assert.equal(resolveCommand("do something surprising").status, "unknown");
+  assert.equal(resolveCommand("continue Runway proof", [
+    seedJobs.find(item => item.company === "Runway"),
+    { ...job, id: "runway-second", company: "Runway Labs" }
+  ]).status, "ambiguous");
+
+  assert.equal(approvalPayloadHash({ body: "Hello", recipient: "a@example.com" }), approvalPayloadHash({ recipient: "a@example.com", body: "Hello" }));
+  assert.notEqual(approvalPayloadHash({ body: "Hello", recipient: "a@example.com" }), approvalPayloadHash({ body: "Changed", recipient: "a@example.com" }));
+  assert.throws(() => approvalPayloadHash({ body: new Date() }), /JSON values/);
 });

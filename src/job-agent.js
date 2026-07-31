@@ -1,26 +1,32 @@
 import {
+  approvalPayloadHash,
   applicationAttention,
   applicationMomentum,
   buildFollowUpCalendar,
   buildPacket,
   canonicalizeUrl,
+  commandRegistry,
   createInitialState,
   dedupeJobs,
+  deriveSystemBrief,
   encodePortfolioBrief,
   initialProfile,
   normalizeJob,
   packetFingerprint,
+  parseCommand,
   rankJob,
+  resolveCommand,
   scoreJob,
   seedJobs,
   signalsFromDescription,
   transitionApplication,
   validateArtifactUrl,
   validatePacket
-} from "./job-core.js?v=20260731-4";
-import { discoverJobs } from "./worker.js?v=20260731-4";
+} from "./job-core.js?v=20260731-14";
 
 const STORAGE_KEY = "build-value-state-v1";
+const BACKUP_KEY = "build-value-connected-backup-v1";
+const STATIC_MODE = location.hostname.endsWith(".github.io") || location.protocol === "file:" || new URLSearchParams(location.search).has("static");
 const seedOrder = new Map(seedJobs.map((job, index) => [job.id, index]));
 const $ = selector => document.querySelector(selector);
 const escapeHtml = value => String(value ?? "").replace(/[&<>'"]/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
@@ -37,11 +43,10 @@ const addDays = (value, days) => {
 const slug = value => String(value).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const clearPacket = application => ({ ...application, status: "shortlisted", packet: null, approvedFingerprint: null, updatedAt: new Date().toISOString() });
 
-function readState() {
+function hydrateState(saved) {
   const fallback = createInitialState();
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return fallback;
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (!saved) return fallback;
     const applications = { ...fallback.applications, ...saved.applications };
     for (const [jobId, application] of Object.entries(applications)) {
       if (application.packet && (!application.packet.resume || !Array.isArray(application.packet.evidenceNotes) || !application.packet.projectBrief || !application.packet.projectProof || !application.packet.outreach)) {
@@ -68,11 +73,26 @@ function readState() {
   }
 }
 
+function readState() {
+  try { return hydrateState(JSON.parse(localStorage.getItem(STORAGE_KEY))); }
+  catch { return createInitialState(); }
+}
+
 let state = readState();
 let jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
+let activeMode = deriveSystemBrief(state, jobs, state.profile).mode;
+let currentBrief = null;
+let pendingApproval = null;
+let syncTimer = 0;
+const connection = { authenticated: false, revision: 0, capabilities: {}, vapidPublicKey: "", pendingServerState: null, events: [] };
 
 function saveState() {
+  state.updatedAt = new Date().toISOString();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (connection.authenticated && connection.capabilities.storage) {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncConnectedState, 350);
+  }
 }
 
 function applicationFor(jobId) {
@@ -130,9 +150,14 @@ function visibleJobs() {
   return jobs.filter(job => {
     const haystack = `${job.company} ${job.title} ${job.location} ${job.arrangement}`.toLowerCase();
     const app = applicationFor(job.id);
+    const modeMatches = activeMode === "search"
+      || (activeMode === "proof" && Boolean(app.packet) && app.status !== "submitted")
+      || (activeMode === "outreach" && Boolean(app.packet) && (app.project?.status === "completed" || app.outreach?.sentAt))
+      || (activeMode === "interview" && (app.status === "submitted" || app.outreach?.replyReceivedAt));
     const stageMatches = stage === "all" || (stage === "attention" ? attentionFor(job).needed : app.status === stage);
     return (!query || haystack.includes(query))
       && (arrangement === "all" || job.arrangement.toLowerCase().includes(arrangement))
+      && modeMatches
       && stageMatches;
   }).sort((a, b) => {
     const left = rankJob(a, state.profile);
@@ -146,13 +171,31 @@ function stageName(value) {
   return ({ discovered: "Discovered", shortlisted: "Shortlisted", drafted: "Drafted", approved: "Approved", submitted: "Submitted" })[value] ?? value;
 }
 
-function renderStats() {
-  const applications = Object.values(state.applications);
+function renderSystemBrief() {
+  currentBrief = deriveSystemBrief({ ...state, events: connection.events }, jobs, state.profile);
   const attention = jobs.filter(job => attentionFor(job).needed);
-  $("#liveCount").textContent = jobs.filter(job => !job.custom && job.listed === true).length;
-  $("#shortlistCount").textContent = applications.filter(app => ["shortlisted", "drafted", "approved"].includes(app.status)).length;
-  $("#packetCount").textContent = applications.filter(app => app.packet).length;
-  $("#submittedCount").textContent = applications.filter(app => app.status === "submitted").length;
+  const priorityJob = jobs.find(job => job.id === currentBrief.priority.jobId);
+  $("#systemModeLabel").textContent = `${activeMode} mode`;
+  document.body.dataset.commandMode = activeMode;
+  for (const tab of document.querySelectorAll("[data-mode]")) {
+    const selected = tab.dataset.mode === activeMode;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  }
+  $("#qualifiedCount").textContent = currentBrief.vitals.qualifiedTargets;
+  $("#proofCount").textContent = currentBrief.vitals.activeProofCampaigns;
+  $("#replyCount").textContent = currentBrief.vitals.replies;
+  $("#dueCount").textContent = currentBrief.vitals.actionsDue;
+  $("#prioritySignal").textContent = `${currentBrief.mode} priority`;
+  $("#priorityCompany").textContent = priorityJob ? `${priorityJob.company} / ${stageName(applicationFor(priorityJob.id).status)}` : "Opportunity network";
+  $("#priorityTitle").textContent = currentBrief.priority.title;
+  $("#priorityReason").textContent = currentBrief.priority.reason;
+  $("#actNow span:first-child").textContent = commandCopy[currentBrief.priority.id]?.[0] ?? "Act now";
+  $("#priorityWhy").textContent = priorityJob
+    ? `Selected across ${jobs.length} roles after checking replies, deadlines, source changes, proof progress, packet readiness, and source-backed fit. Nothing external happens without your review.`
+    : "No role needs a higher-priority move. Refreshing the official feeds is the next useful action.";
+  $("#actNow").disabled = false;
+  $("#commandDeck").dataset.systemState = ["reply", "follow-up"].includes(currentBrief.priority.id) ? "urgent" : currentBrief.priority.id === "profile" ? "blocked" : "ready";
   $("#attentionCount").textContent = `${attention.length} role${attention.length === 1 ? "" : "s"}`;
   $("#attentionSummary").textContent = attention.length
     ? attention.slice(0, 2).map(job => `${job.company}: ${attentionFor(job).reasons[0].message}`).join(" · ")
@@ -222,6 +265,10 @@ function packetMarkup(packet, app) {
     : project.status === "in-progress"
       ? `<button type="button" class="primaryCompact" data-action="finish-project">Attach artifact and complete</button>`
       : `${artifactHref ? `<a class="quietButton buttonLink" href="${escapeHtml(artifactHref)}" target="_blank" rel="noopener noreferrer">View artifact</a>` : ""}<button type="button" class="quietButton" data-action="reopen-project">Reopen project</button>`;
+  const publicationAction = project.status !== "completed" || !connection.authenticated || !connection.capabilities.publicPortfolios ? ""
+    : app.portfolioPublication?.slug
+      ? `<a class="quietButton buttonLink" href="${escapeHtml(app.portfolioPublication.url)}" target="_blank" rel="noopener noreferrer">Open recruiter link</a><button type="button" class="quietButton" data-action="revoke-portfolio">Revoke recruiter link</button>`
+      : `<button type="button" class="primaryCompact" data-action="publish-portfolio">Publish recruiter link</button>`;
   const outreach = app.outreach ?? {};
   const outreachStatus = outreach.replyReceivedAt
     ? `Reply ${outreach.replyHandledAt ? "handled" : "needs attention"} · ${formatDate(outreach.replyReceivedAt)}`
@@ -239,12 +286,12 @@ function packetMarkup(packet, app) {
     <section><h4>Source evidence notes</h4>${packet.evidenceNotes.length ? `<ul class="sourceBullets">${packet.evidenceNotes.map(item => `<li>${escapeHtml(item.text)}<small>Source: ${escapeHtml(item.sourceId)}</small></li>`).join("")}</ul>` : `<p class="packetWarning">Add verified facts before approval.</p>`}</section>
     <section><h4>Cover note</h4><p>${escapeHtml(packet.coverNote)}</p></section>
     <div class="workflowGrid">
-      <section class="sprintBlock" tabindex="-1"><p>Unique project workspace</p><h4>${escapeHtml(packet.projectBrief.title)}</h4><p>${escapeHtml(packet.projectBrief.objective)}</p><p class="projectThesis">${escapeHtml(packet.projectBrief.thesis)}</p>${constraintMarkup}<div class="projectValue"><strong>Value hypothesis</strong><p>${escapeHtml(packet.projectBrief.valueHypothesis)}</p></div><div class="projectProgress"><span>${completedCount}/${packet.projectBrief.deliverables.length} deliverables</span><progress max="${packet.projectBrief.deliverables.length}" value="${completedCount}">${completedCount}</progress></div><ol class="projectChecklist">${packet.projectBrief.deliverables.map((item, index) => `<li><label><input type="checkbox" data-project-step="${index}"${completedDeliverables.has(item) ? " checked" : ""}${project.status !== "in-progress" ? " disabled" : ""}><span>${escapeHtml(item)}</span></label></li>`).join("")}</ol><strong>${escapeHtml(projectLabel)}</strong><div class="packetUtilities">${projectAction}<a class="quietButton buttonLink" href="${escapeHtml(proofHref)}">Open portable portfolio</a></div></section>
+      <section class="sprintBlock" tabindex="-1"><p>Unique project workspace</p><h4>${escapeHtml(packet.projectBrief.title)}</h4><p>${escapeHtml(packet.projectBrief.objective)}</p><p class="projectThesis">${escapeHtml(packet.projectBrief.thesis)}</p>${constraintMarkup}<div class="projectValue"><strong>Value hypothesis</strong><p>${escapeHtml(packet.projectBrief.valueHypothesis)}</p></div><div class="projectProgress"><span>${completedCount}/${packet.projectBrief.deliverables.length} deliverables</span><progress max="${packet.projectBrief.deliverables.length}" value="${completedCount}">${completedCount}</progress></div><ol class="projectChecklist">${packet.projectBrief.deliverables.map((item, index) => `<li><label><input type="checkbox" data-project-step="${index}"${completedDeliverables.has(item) ? " checked" : ""}${project.status !== "in-progress" ? " disabled" : ""}><span>${escapeHtml(item)}</span></label></li>`).join("")}</ol><strong>${escapeHtml(projectLabel)}</strong><div class="packetUtilities">${projectAction}${publicationAction}<a class="quietButton buttonLink" href="${escapeHtml(proofHref)}">Open portable portfolio</a></div></section>
       <section class="outreachBlock"><p>Outreach sequence</p><h4>Lead with a relevant idea, not a résumé dump.</h4><span class="workflowStatus">${escapeHtml(outreachStatus)}</span>
         <details><summary>Recruiter opener</summary><pre>${escapeHtml(packet.outreach.recruiter)}</pre></details>
         <details><summary>Hiring-manager note</summary><pre>${escapeHtml(packet.outreach.hiringManager)}</pre></details>
         <details><summary>Follow-up</summary><pre>${escapeHtml(packet.outreach.followUp)}</pre></details>
-        <div class="packetUtilities"><button type="button" class="quietButton" data-action="research-contact">Research contact</button><button type="button" class="quietButton" data-action="copy-recruiter">Copy recruiter note</button><button type="button" class="quietButton" data-action="copy-manager">Copy manager note</button><button type="button" class="quietButton" data-action="copy-follow-up">Copy follow-up</button><button type="button" class="quietButton" data-action="copy-portfolio">Copy portfolio link</button><button type="button" class="primaryCompact" data-action="open-email">Open email draft</button><button type="button" class="quietButton" data-action="record-outreach">${outreach.sentAt ? "Update conversation" : "Record sent"}</button>${outreach.followUpAt ? `<button type="button" class="quietButton" data-action="download-reminder">Add calendar reminder</button>` : ""}</div>
+        <div class="packetUtilities"><button type="button" class="quietButton" data-action="research-contact">Research contact</button><button type="button" class="quietButton" data-action="copy-recruiter">Copy recruiter note</button><button type="button" class="quietButton" data-action="copy-manager">Copy manager note</button><button type="button" class="quietButton" data-action="copy-follow-up">Copy follow-up</button><button type="button" class="quietButton" data-action="copy-portfolio">Copy portfolio link</button>${connection.authenticated && connection.capabilities.gmail && !outreach.gmailMessageId ? `<button type="button" class="primaryCompact" data-action="send-gmail">Review and send with Gmail</button>` : `<button type="button" class="primaryCompact" data-action="open-email">Open email draft</button>`}<button type="button" class="quietButton" data-action="record-outreach">${outreach.sentAt ? "Update conversation" : "Save contact / track sent"}</button>${outreach.followUpAt ? `<button type="button" class="quietButton" data-action="download-reminder">Add calendar reminder</button>` : ""}</div>
       </section>
     </div>
     <p class="truthNotice">${escapeHtml(packet.truthNotice)}</p>
@@ -285,6 +332,10 @@ function actionMarkup(job, app) {
 
 function renderDetail() {
   const filtered = visibleJobs();
+  if (!filtered.length && activeMode !== "search") {
+    $("#jobDetail").innerHTML = `<div class="modeEmpty"><p>${escapeHtml(activeMode)} mode</p><h2>No ${escapeHtml(activeMode)} work needs attention yet.</h2><span>The command brain will move the next qualified role here automatically.</span><button type="button" class="quietButton" data-action="back-results">Return to opportunities</button></div>`;
+    return;
+  }
   const job = filtered.find(item => item.id === state.selectedId) ?? filtered[0] ?? jobs.find(item => item.id === state.selectedId) ?? jobs[0];
   if (!job) return;
   if (job.id !== state.selectedId) state.selectedId = job.id;
@@ -316,7 +367,7 @@ function renderDetail() {
 }
 
 function paint() {
-  renderStats();
+  renderSystemBrief();
   renderList();
   renderDetail();
 }
@@ -352,9 +403,10 @@ async function refreshOfficialFeeds({ silent = false } = {}) {
   button.textContent = "Checking…";
   $("#syncStatus").textContent = "Checking official employer feeds";
   try {
-    const data = location.hostname.endsWith(".github.io")
-      ? await discoverJobs()
-      : await fetch("api/discover", { headers: { accept: "application/json" } }).then(response => response.ok ? response.json() : discoverJobs());
+    const discoverLocally = async () => (await import("./worker.js?v=20260731-14")).discoverJobs();
+    const data = STATIC_MODE
+      ? await discoverLocally()
+      : await fetch("api/discover", { headers: { accept: "application/json" } }).then(response => response.ok ? response.json() : discoverLocally());
     const updates = new Map((data.roles ?? []).map(role => [role.id, role]));
     const priorJobs = new Map(jobs.map(job => [job.id, job]));
     const fixedJobs = dedupeJobs([...seedJobs, ...state.customJobs]).map(job => {
@@ -416,12 +468,638 @@ async function refreshOfficialFeeds({ silent = false } = {}) {
   }
 }
 
+const commandCopy = {
+  reply: ["Handle the reply", "Open the conversation that needs you."],
+  "follow-up": ["Review follow-up", "Review the saved note before anything leaves the system."],
+  profile: ["Complete profile", "Add the missing evidence needed for approval."],
+  "verify-source": ["Check source", "Check that the opportunity is still live."],
+  "start-project": ["Start the proof sprint", "Begin the highest-value role-specific build."],
+  "build-project": ["Continue proof", "Open the next unfinished deliverable."],
+  "finish-project": ["Publish proof", "Attach the completed HTTPS project."],
+  "record-outreach": ["Prepare outreach", "Review the proof-first conversation and follow-up date."],
+  approve: ["Approve the exact packet", "Freeze this source-backed version for use."],
+  "open-application": ["Open application", "Use the approved packet; submission remains yours."],
+  draft: ["Build packet", "Create the resume, proof brief, and outreach from saved facts."],
+  shortlist: ["Save target", "Move the strongest current role into the active pipeline."],
+  "refresh-feeds": ["Refresh official feeds", "Check employers for current creative and AI roles."],
+  "show-search": ["Search mode", "Explore ranked opportunities."],
+  "show-proof": ["Proof mode", "Focus the workspace on active project campaigns."],
+  "show-outreach": ["Outreach mode", "Focus on completed proof and conversations."],
+  "show-interview": ["Interview mode", "Focus on submitted roles and replies."],
+  "import-role": ["Import a role", "Add an official job listing to the command center."],
+  "edit-profile": ["Edit profile facts", "Update the evidence the agent is allowed to use."],
+  "enable-alerts": ["Enable attention alerts", "Get notified when a reply or due action needs you."],
+  "export-backup": ["Export a backup", "Download your current local career-agent state."]
+};
+const commands = commandRegistry.map(command => ({ ...command, title: commandCopy[command.id]?.[0] ?? command.id, description: commandCopy[command.id]?.[1] ?? "Run command." }));
+
+function setReceipt(status, message) {
+  const receipt = $("#commandReceipt");
+  receipt.dataset.status = status;
+  receipt.textContent = message;
+  $("#commandDeck").dataset.systemState = status === "listening" ? "listening" : status === "running" ? "processing" : ["failed", "blocked", "needs-approval"].includes(status) ? "blocked" : status === "completed" ? "success" : "ready";
+}
+
+function setMode(mode, openWorkspace = false) {
+  if (!["search", "proof", "outreach", "interview"].includes(mode)) return;
+  activeMode = mode;
+  $("#systemModeLabel").textContent = `${mode} mode`;
+  document.body.dataset.commandMode = mode;
+  for (const tab of document.querySelectorAll("[data-mode]")) {
+    const selected = tab.dataset.mode === mode;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  }
+  $("#stageFilter").value = "all";
+  const first = visibleJobs()[0];
+  if (first && !visibleJobs().some(job => job.id === state.selectedId)) state.selectedId = first.id;
+  renderList();
+  renderDetail();
+  if (openWorkspace) {
+    $("#operationsPanel").open = true;
+    $("#operationsPanel").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  }
+}
+
+function jobForCommand(commandId, requestedJobId) {
+  if (requestedJobId) return jobs.find(job => job.id === requestedJobId);
+  if (currentBrief?.priority.id === commandId) return jobs.find(job => job.id === currentBrief.priority.jobId);
+  return jobs.find(job => applicationMomentum(job, applicationFor(job.id), state.profile).next.code === commandId) ?? null;
+}
+
+function approvalPayload(proposal, job) {
+  const app = job ? applicationFor(job.id) : {};
+  return {
+    actionId: proposal.id,
+    jobId: job?.id ?? null,
+    sourceFingerprint: job?.sourceFingerprint ?? null,
+    packetFingerprint: app.packet ? packetFingerprint(app.packet) : null,
+    recipient: app.outreach?.contactEmail ?? null,
+    followUpAt: app.outreach?.followUpAt ?? null
+  };
+}
+
+function requestCommandApproval(proposal, job, fromVoice) {
+  const payload = approvalPayload(proposal, job);
+  pendingApproval = { proposal, jobId: job?.id ?? null, fromVoice, payload, hash: approvalPayloadHash(payload) };
+  $("#approvalTitle").textContent = proposal.title;
+  $("#approvalPreview").textContent = job
+    ? `${proposal.title} for ${job.title} at ${job.company}. ${proposal.reason || commandCopy[proposal.id]?.[1] || "Review the exact action before continuing."}`
+    : proposal.reason || "Review the exact action before continuing.";
+  $("#approvalActionId").value = proposal.id;
+  $("#approvalJobId").value = job?.id ?? "";
+  openDialog("commandApprovalDialog");
+  setReceipt("needs-approval", "Waiting for your approval. Nothing external has happened.");
+}
+
+async function prepareConnectedAction(actionId, job, input, title, preview) {
+  if (!connection.authenticated) throw new Error("Connect the secure Worker before using this action.");
+  setReceipt("running", "Preparing the exact action preview…");
+  const response = await fetch("/api/actions", {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ actionId, jobId: job?.id ?? null, input, expectedRevision: connection.revision })
+  });
+  const result = await response.json();
+  if (response.status !== 409 || result.status !== "needs-approval" || !result.approvalHash) throw new Error(result.error || result.message || "The connected action could not be prepared.");
+  pendingApproval = {
+    server: true,
+    proposal: { id: actionId, title, reason: preview },
+    jobId: job?.id ?? null,
+    input,
+    localHash: approvalPayloadHash(input),
+    serverHash: result.approvalHash
+  };
+  $("#approvalTitle").textContent = title;
+  $("#approvalPreview").textContent = preview;
+  $("#approvalActionId").value = actionId;
+  $("#approvalJobId").value = job?.id ?? "";
+  openDialog("commandApprovalDialog");
+  setReceipt("needs-approval", "Waiting for exact approval. Nothing has been published, revoked, or sent.");
+}
+
+async function executeConnectedAction(approval) {
+  if (approvalPayloadHash(approval.input) !== approval.localHash) throw new Error("The approved payload changed. Review it again.");
+  setReceipt("running", `${approval.proposal.title}…`);
+  const response = await fetch("/api/actions", {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ actionId: approval.proposal.id, jobId: approval.jobId, input: approval.input, expectedRevision: connection.revision, approvalHash: approval.serverHash })
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || result.message || "The approved action failed. Nothing else was changed.");
+  connection.revision = result.revision;
+  const app = applicationFor(approval.jobId);
+  if (approval.proposal.id === "publish-portfolio") {
+    const url = new URL(result.url, location.origin).href;
+    state.applications[approval.jobId] = { ...app, portfolioPublication: { slug: result.slug, url, publishedAt: new Date().toISOString() } };
+    await navigator.clipboard?.writeText(url).catch(() => {});
+    setReceipt("completed", "Recruiter portfolio published and its revocable link copied.");
+  } else if (approval.proposal.id === "revoke-portfolio") {
+    state.applications[approval.jobId] = { ...app, portfolioPublication: null };
+    setReceipt("completed", "Recruiter portfolio revoked. Its public link no longer resolves.");
+  } else if (approval.proposal.id === "send-outreach") {
+    state.applications[approval.jobId] = {
+      ...app,
+      outreach: {
+        ...app.outreach,
+        contactEmail: approval.input.to,
+        sentAt: localIsoDate(),
+        followUpAt: approval.input.followUpAt,
+        gmailMessageId: result.gmail?.id,
+        gmailThreadId: result.gmail?.threadId,
+        packetFingerprint: approval.input.packetFingerprint
+      }
+    };
+    setReceipt("completed", "Approved Gmail outreach sent. Reply monitoring is now bound to its thread.");
+  }
+  saveState();
+  render();
+}
+
+function portfolioSnapshot(job, app) {
+  return {
+    title: `${state.profile.name || "George"} / ${job.company}`,
+    intro: `A role-specific proof campaign for ${job.title}, built from the opportunity's real requirements and published with explicit approval.`,
+    projects: [{
+      company: job.company,
+      role: job.title,
+      title: app.packet.projectBrief.title,
+      summary: app.packet.projectBrief.valueHypothesis,
+      artifactUrl: app.project.artifactUrl
+    }]
+  };
+}
+
+async function triggerJobAction(commandId, job) {
+  if (!job) throw new Error("No matching role is ready for that command.");
+  state.selectedId = job.id;
+  saveState();
+  render();
+  if (commandId === "profile") {
+    openDialog("profileDialog");
+    return "Profile facts opened.";
+  }
+  if (commandId === "verify-source") {
+    window.open(job.url, "_blank", "noopener,noreferrer");
+    $("#operationsPanel").open = true;
+    return "Official source opened. Confirm it in the workspace after checking.";
+  }
+  const mapped = ({ "build-project": "jump-project", "follow-up": "record-outreach", reply: "record-outreach" })[commandId] ?? commandId;
+  const control = $(`#jobDetail [data-action="${mapped}"]`);
+  if (!control) throw new Error("That action is not available for the role's current state.");
+  control.click();
+  return commandCopy[commandId]?.[1] ?? "Command completed.";
+}
+
+async function executeCommand(proposal, { fromVoice = false, approved = false } = {}) {
+  const command = typeof proposal === "string" ? { id: proposal } : proposal;
+  const copy = commandCopy[command.id] ?? [command.title ?? command.id, command.reason ?? "Run command."];
+  const resolved = { title: command.title ?? copy[0], reason: command.reason ?? copy[1], ...command };
+  const mode = resolved.id.match(/^show-(search|proof|outreach|interview)$/)?.[1];
+  if (mode) {
+    setMode(mode, true);
+    setReceipt("completed", `${copy[0]} active.`);
+    return;
+  }
+  if (resolved.id === "refresh-feeds") {
+    setReceipt("running", "Checking official employer feeds…");
+    await refreshOfficialFeeds();
+    setReceipt("completed", "Official feeds checked. The priority has been recomputed.");
+    return;
+  }
+  if (resolved.id === "import-role") return openDialog("importDialog");
+  if (resolved.id === "edit-profile") return openDialog("profileDialog");
+  if (resolved.id === "enable-alerts") return enableAlerts();
+  if (resolved.id === "export-backup") return exportState();
+  const job = jobForCommand(resolved.id, resolved.jobId);
+  // Opening the follow-up workspace is reversible; sending from it is separately hash-approved.
+  const requiresApproval = resolved.id === "follow-up" ? false : resolved.requiresApproval ?? ["approve", "open-application"].includes(resolved.id);
+  if (requiresApproval && !approved) return requestCommandApproval(resolved, job, fromVoice);
+  setReceipt("running", `${resolved.title}…`);
+  try {
+    const message = await triggerJobAction(resolved.id, job);
+    setReceipt("completed", message);
+    if (fromVoice && "speechSynthesis" in window) {
+      speechSynthesis.cancel();
+      speechSynthesis.speak(new SpeechSynthesisUtterance(message));
+    }
+  } catch (problem) {
+    setReceipt("failed", problem.message);
+    toast(problem.message);
+  }
+}
+
+let paletteItems = [];
+let paletteIndex = 0;
+let paletteTrigger = null;
+
+function renderCommandResults(query = "") {
+  const search = query.trim().toLowerCase();
+  const dynamic = currentBrief ? [{
+    id: "system-priority",
+    commandId: currentBrief.priority.id,
+    jobId: currentBrief.priority.jobId,
+    title: `Act now: ${currentBrief.priority.title}`,
+    description: currentBrief.priority.reason,
+    proposal: currentBrief.priority
+  }] : [];
+  paletteItems = [...dynamic, ...commands].filter(item => !search || `${item.title} ${item.description} ${(item.aliases ?? []).join(" ")}`.toLowerCase().includes(search));
+  paletteIndex = Math.min(paletteIndex, Math.max(0, paletteItems.length - 1));
+  $("#commandResults").innerHTML = paletteItems.length ? paletteItems.map((item, index) => `<button id="command-option-${index}" type="button" class="commandOption" role="option" aria-selected="${index === paletteIndex}" data-command-index="${index}"><i aria-hidden="true">${index === 0 && item.id === "system-priority" ? "↗" : "⌁"}</i><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.description)}</small></span><em>${item.id === "system-priority" ? "priority" : "command"}</em></button>`).join("") : `<p class="emptyState">No deterministic command matches. Try “show proof” or “refresh jobs.”</p>`;
+  $("#paletteInput").setAttribute("aria-activedescendant", paletteItems.length ? `command-option-${paletteIndex}` : "");
+}
+
+function openCommandPalette(trigger, keyboard = false, query = "") {
+  paletteTrigger = trigger ?? document.activeElement;
+  paletteIndex = 0;
+  $("#paletteInput").value = query;
+  renderCommandResults(query);
+  $("#commandDialog").dataset.keyboardOpen = String(keyboard);
+  $("#commandDialog").showModal();
+  $("#paletteInput").focus({ preventScroll: true });
+  $("#commandDialog").scrollTop = 0;
+  $("#commandResults").scrollTop = 0;
+}
+
+function runPaletteItem(index = paletteIndex) {
+  const item = paletteItems[index];
+  if (!item) return;
+  $("#commandDialog").close();
+  executeCommand(item.proposal ?? { id: item.commandId ?? item.id, jobId: item.jobId, title: item.title, reason: item.description });
+}
+
+async function runTextCommand(value, fromVoice = false) {
+  const resolved = resolveCommand(value, jobs);
+  if (resolved.status === "matched") {
+    $("#commandInput").value = "";
+    return executeCommand(resolved.command, { fromVoice });
+  }
+  if (resolved.status === "ambiguous") {
+    const parsed = parseCommand(value);
+    paletteItems = resolved.choices.map(choice => ({ id: parsed.commandId, commandId: parsed.commandId, jobId: choice.jobId, title: choice.label, description: "Choose the intended role." }));
+    paletteIndex = 0;
+    $("#commandDialog").showModal();
+    $("#paletteInput").value = value;
+    $("#commandResults").innerHTML = paletteItems.map((item, index) => `<button id="command-option-${index}" type="button" class="commandOption" role="option" aria-selected="${index === 0}" data-command-index="${index}"><i aria-hidden="true">⌁</i><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.description)}</small></span><em>choose</em></button>`).join("");
+    $("#paletteInput").setAttribute("aria-activedescendant", "command-option-0");
+    $("#paletteInput").focus();
+    return;
+  }
+  setReceipt("blocked", "Command not recognized. Choose a precise action from the command list.");
+  openCommandPalette($("#commandInput"), false, value);
+}
+
+async function syncConnectedState(actionId = "sync-state") {
+  if (!connection.authenticated || !connection.capabilities.storage) return false;
+  try {
+    const response = await fetch("/api/actions", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ actionId, input: { state }, expectedRevision: connection.revision })
+    });
+    const result = await response.json();
+    if (response.status === 409) {
+      setReceipt("blocked", "Another device changed the command center. Reload before syncing again.");
+      return false;
+    }
+    if (!response.ok) throw new Error(result.error || "Connected sync failed.");
+    connection.revision = result.revision;
+    $("#connectionStatus strong").textContent = "Connected / synchronized";
+    return true;
+  } catch {
+    $("#connectionStatus strong").textContent = "Connected / sync paused";
+    return false;
+  }
+}
+
+async function bootstrapConnectedAgent() {
+  const status = $("#connectionStatus");
+  if (STATIC_MODE) {
+    status.dataset.connected = "false";
+    status.querySelector("strong").textContent = "Local command mode";
+    return;
+  }
+  try {
+    const response = await fetch("/api/bootstrap", { credentials: "include", headers: { accept: "application/json" } });
+    const data = await response.json();
+    if (response.status === 401) {
+      status.dataset.connected = "false";
+      status.dataset.connectable = "true";
+      status.querySelector("strong").textContent = "Connect Gmail";
+      return;
+    }
+    if (!response.ok) throw new Error(data.error);
+    connection.authenticated = true;
+    connection.revision = data.revision ?? 0;
+    connection.capabilities = data.capabilities ?? {};
+    connection.vapidPublicKey = data.vapidPublicKey ?? "";
+    connection.events = Array.isArray(data.events) ? data.events : [];
+    status.dataset.connected = "true";
+    status.querySelector("strong").textContent = data.capabilities?.gmailPolling ? "Connected / monitoring" : "Connected / state sync";
+    if (data.state && data.revision > 0 && Object.keys(data.state).length) {
+      localStorage.setItem(BACKUP_KEY, JSON.stringify({ savedAt: new Date().toISOString(), state }));
+      const localChanged = state.updatedAt && JSON.stringify(data.state) !== JSON.stringify(state);
+      if (localChanged) {
+        connection.pendingServerState = data.state;
+        status.dataset.conflict = "true";
+        status.querySelector("strong").textContent = "Choose sync version";
+        openDialog("syncConflictDialog");
+      } else {
+        state = hydrateState(data.state);
+        jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
+        render();
+      }
+    } else if (data.capabilities?.storage) {
+      await syncConnectedState("import-state");
+    }
+  } catch {
+    status.dataset.connected = "false";
+    status.querySelector("strong").textContent = "Local command mode";
+  }
+}
+
+async function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return null;
+  try {
+    await navigator.serviceWorker.register(new URL("sw.js", location.href), { scope: "./" });
+    return navigator.serviceWorker.ready;
+  } catch { return null; }
+}
+
+function decodePushKey(value) {
+  const padding = "=".repeat((4 - value.length % 4) % 4);
+  const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+}
+
+async function enableAlerts() {
+  if (!("Notification" in window)) return setReceipt("blocked", "This browser does not support notifications. Due actions remain visible here.");
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") return setReceipt("blocked", "Notifications were not enabled. The command center still tracks attention here.");
+  const registration = await registerServiceWorker();
+  localStorage.setItem("build-value-alerts", "enabled");
+  localStorage.setItem("build-value-alert-signature", `${currentBrief?.priority.id}|${currentBrief?.priority.jobId}|${currentBrief?.vitals.actionsDue}`);
+  if (registration && connection.capabilities.pushSubscriptions && connection.vapidPublicKey) {
+    try {
+      const subscription = await registration.pushManager.getSubscription() ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodePushKey(connection.vapidPublicKey) });
+      const response = await fetch("/api/push-subscriptions", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify(subscription.toJSON()) });
+      if (!response.ok) throw new Error();
+      setReceipt("completed", "Phone alerts connected for replies and actions that need you.");
+      return;
+    } catch { /* Fall through to honest on-device mode. */ }
+  }
+  setReceipt("completed", "On-device alerts enabled while this site is open or backgrounded. Closed-app alerts activate with the connected agent.");
+}
+
+async function checkLocalAlerts() {
+  if (!("Notification" in window) || localStorage.getItem("build-value-alerts") !== "enabled" || Notification.permission !== "granted" || !document.hidden) return;
+  const brief = deriveSystemBrief({ ...state, events: connection.events }, jobs, state.profile);
+  const signature = `${brief.priority.id}|${brief.priority.jobId}|${brief.vitals.actionsDue}`;
+  if (!brief.vitals.actionsDue || signature === localStorage.getItem("build-value-alert-signature")) return;
+  const registration = await registerServiceWorker();
+  await registration?.showNotification("Build Value needs your attention", { body: brief.priority.title, tag: signature, data: { url: "agent.html" }, icon: "favicon.svg" });
+  localStorage.setItem("build-value-alert-signature", signature);
+}
+
+function exportState() {
+  const anchor = document.createElement("a");
+  anchor.href = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), state }, null, 2)], { type: "application/json" }));
+  anchor.download = `build-value-backup-${localIsoDate()}.json`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(anchor.href));
+  setReceipt("completed", "Encrypted storage is recommended for the downloaded backup; it contains your career data.");
+}
+
+function startSystemField() {
+  const canvas = $("#systemField");
+  const context = canvas.getContext("2d", { alpha: true });
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let width = 0, height = 0, frame = 0, running = false;
+  const nodes = Array.from({ length: 9 }, (_, index) => ({ orbit: .17 + index % 3 * .1, angle: index * 2.17, speed: .00009 + index % 4 * .000025, size: 1.2 + index % 3 }));
+  const colors = { urgent: [255,91,59], blocked: [255,134,113], listening: [183,239,228], processing: [255,94,174], success: [183,239,228], ready: [255,91,59] };
+  function resize() {
+    const box = canvas.getBoundingClientRect();
+    const ratio = Math.min(devicePixelRatio || 1, 1.5);
+    width = box.width; height = box.height;
+    canvas.width = Math.max(1, Math.round(width * ratio)); canvas.height = Math.max(1, Math.round(height * ratio));
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    draw(performance.now());
+  }
+  function draw(time) {
+    context.clearRect(0, 0, width, height);
+    const stateColor = colors[$("#commandDeck").dataset.systemState] ?? colors.ready;
+    const cx = width * (width < 810 ? .78 : .76), cy = height * .48;
+    const radius = Math.min(width, height) * .42;
+    const glow = context.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    glow.addColorStop(0, `rgba(${stateColor.join(",")},.12)`); glow.addColorStop(1, "rgba(0,0,0,0)");
+    context.fillStyle = glow; context.fillRect(0, 0, width, height);
+    context.lineWidth = 1;
+    for (let ring = 1; ring <= 4; ring += 1) {
+      context.beginPath(); context.strokeStyle = `rgba(${ring === 3 ? stateColor.join(",") : "255,255,255"},${ring === 3 ? .11 : .055})`;
+      context.arc(cx, cy, radius * ring / 4, 0, Math.PI * 2); context.stroke();
+    }
+    for (const node of nodes) {
+      const angle = node.angle + (reduced.matches ? 0 : time * node.speed);
+      const x = cx + Math.cos(angle) * radius * node.orbit * 2.25;
+      const y = cy + Math.sin(angle) * radius * node.orbit * 1.18;
+      context.beginPath(); context.moveTo(cx, cy); context.lineTo(x, y); context.strokeStyle = "rgba(255,255,255,.035)"; context.stroke();
+      context.beginPath(); context.arc(x, y, node.size, 0, Math.PI * 2); context.fillStyle = `rgba(${stateColor.join(",")},.72)`; context.fill();
+    }
+  }
+  function loop(time) { if (!running) return; draw(time); frame = requestAnimationFrame(loop); }
+  function update() {
+    running = !document.hidden && !reduced.matches && ["listening", "processing", "urgent", "blocked", "success"].includes($("#commandDeck").dataset.systemState);
+    cancelAnimationFrame(frame);
+    if (running) frame = requestAnimationFrame(loop); else draw(performance.now());
+  }
+  new ResizeObserver(resize).observe(canvas);
+  document.addEventListener("visibilitychange", update);
+  reduced.addEventListener?.("change", update);
+  new MutationObserver(update).observe($("#commandDeck"), { attributes: true, attributeFilter: ["data-system-state"] });
+  resize(); update();
+}
+
+for (const tab of document.querySelectorAll("[data-mode]")) {
+  tab.addEventListener("click", () => setMode(tab.dataset.mode));
+  tab.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const tabs = [...document.querySelectorAll("[data-mode]")];
+    const index = tabs.indexOf(event.currentTarget);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].focus();
+    setMode(tabs[next].dataset.mode);
+  });
+}
+
+$("#actNow").addEventListener("click", () => executeCommand(currentBrief.priority));
+$("#openCommand").addEventListener("click", event => openCommandPalette(event.currentTarget));
+$("#commandForm").addEventListener("submit", event => {
+  event.preventDefault();
+  runTextCommand($("#commandInput").value);
+});
+const compactCommand = matchMedia("(max-width: 420px)");
+const updateCommandPlaceholder = () => { $("#commandInput").placeholder = compactCommand.matches ? "Ask Build Value…" : "Tell the agent what to do…"; };
+compactCommand.addEventListener?.("change", updateCommandPlaceholder);
+updateCommandPlaceholder();
+$("#paletteInput").addEventListener("input", event => { paletteIndex = 0; renderCommandResults(event.target.value); });
+$("#paletteInput").addEventListener("keydown", event => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "ArrowDown") paletteIndex = Math.min(paletteItems.length - 1, paletteIndex + 1);
+  else if (event.key === "ArrowUp") paletteIndex = Math.max(0, paletteIndex - 1);
+  else if (event.key === "Home") paletteIndex = 0;
+  else if (event.key === "End") paletteIndex = Math.max(0, paletteItems.length - 1);
+  else if (event.key === "Enter") { event.preventDefault(); return runPaletteItem(); }
+  else if (event.key === "Escape") return;
+  else return;
+  event.preventDefault();
+  for (const [index, option] of [...document.querySelectorAll(".commandOption")].entries()) option.setAttribute("aria-selected", String(index === paletteIndex));
+  $("#paletteInput").setAttribute("aria-activedescendant", `command-option-${paletteIndex}`);
+  document.querySelector(`.commandOption[data-command-index="${paletteIndex}"]`)?.scrollIntoView({ block: "nearest" });
+  $("#commandDialog").scrollTop = 0;
+});
+$("#commandResults").addEventListener("click", event => {
+  const option = event.target.closest("[data-command-index]");
+  if (option) runPaletteItem(Number(option.dataset.commandIndex));
+});
+$("#commandDialog").addEventListener("close", () => paletteTrigger?.focus?.({ preventScroll: true }));
+
+document.addEventListener("keydown", event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if ($("#commandDialog").open) $("#commandDialog").close();
+    else openCommandPalette(document.activeElement, true);
+  }
+});
+
+$("#commandApprovalForm").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!pendingApproval) return event.currentTarget.closest("dialog").close();
+  if (pendingApproval.server) {
+    const approved = pendingApproval;
+    pendingApproval = null;
+    event.currentTarget.closest("dialog").close();
+    return executeConnectedAction(approved).catch(problem => setReceipt("failed", problem.message));
+  }
+  const job = pendingApproval.jobId ? jobs.find(item => item.id === pendingApproval.jobId) : null;
+  const currentPayload = approvalPayload(pendingApproval.proposal, job);
+  if (approvalPayloadHash(currentPayload) !== pendingApproval.hash) {
+    pendingApproval = null;
+    event.currentTarget.closest("dialog").close();
+    return setReceipt("blocked", "The action changed after preview. Review the new version before approving.");
+  }
+  const approved = pendingApproval;
+  pendingApproval = null;
+  event.currentTarget.closest("dialog").close();
+  executeCommand(approved.proposal, { fromVoice: approved.fromVoice, approved: true });
+});
+
+function setupVoice() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const button = $("#voiceButton");
+  if (!SpeechRecognition) {
+    button.title = "Voice input is unavailable in this browser. Type a command instead.";
+    button.addEventListener("click", () => { $("#commandInput").focus(); setReceipt("blocked", "Voice input is unavailable here. The text command line is ready."); });
+    return;
+  }
+  const recognition = new SpeechRecognition();
+  recognition.continuous = false;
+  recognition.interimResults = true;
+  recognition.lang = "en-US";
+  let listening = false;
+  let lastFinal = "";
+  button.addEventListener("click", () => {
+    try { listening ? recognition.abort() : recognition.start(); }
+    catch { setReceipt("blocked", "Voice input is already changing state. Wait a moment or type the command."); }
+  });
+  recognition.onstart = () => {
+    listening = true;
+    lastFinal = "";
+    button.setAttribute("aria-pressed", "true");
+    $("#commandDeck").dataset.systemState = "listening";
+    setReceipt("listening", "Listening. Say one precise command.");
+  };
+  recognition.onresult = event => {
+    let interim = "", final = "";
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const transcript = event.results[index][0].transcript.trim();
+      if (event.results[index].isFinal) final += transcript; else interim += transcript;
+    }
+    $("#commandInput").value = final || interim;
+    if (final && final !== lastFinal) {
+      lastFinal = final;
+      $("#commandDeck").dataset.systemState = "processing";
+      runTextCommand(final, true);
+    }
+  };
+  recognition.onerror = event => {
+    const message = event.error === "not-allowed" ? "Microphone permission was denied. Type the command instead." : event.error === "no-speech" ? "No speech detected. Try again or type the command." : "Voice input stopped. The text command line is ready.";
+    setReceipt("blocked", message);
+  };
+  recognition.onend = () => {
+    listening = false;
+    button.setAttribute("aria-pressed", "false");
+    if ($("#commandDeck").dataset.systemState === "listening") $("#commandDeck").dataset.systemState = "ready";
+  };
+}
+
+$("#connectionStatus").addEventListener("click", () => {
+  if (connection.pendingServerState) openDialog("syncConflictDialog");
+  else if ($("#connectionStatus").dataset.connectable === "true") location.href = "/auth/google/start";
+  else setReceipt("completed", connection.authenticated ? "Connected state is synchronized across approved devices." : "Running locally. Connect through the Worker deployment to monitor Gmail and closed-app alerts.");
+});
+$("#syncConflictDialog").addEventListener("click", async event => {
+  const choice = event.target.closest("[data-sync-choice]")?.dataset.syncChoice;
+  if (!choice || !connection.pendingServerState) return;
+  if (choice === "server") {
+    state = hydrateState(connection.pendingServerState);
+    jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    render();
+  } else {
+    if (!await syncConnectedState("import-state")) return;
+  }
+  connection.pendingServerState = null;
+  $("#connectionStatus").dataset.conflict = "false";
+  $("#connectionStatus strong").textContent = "Connected / synchronized";
+  event.currentTarget.close();
+});
+$("#enableAlerts").addEventListener("click", enableAlerts);
+$("#exportState").addEventListener("click", exportState);
+$("#importState").addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size > 2_000_000) throw new Error("Backup is too large.");
+    const payload = JSON.parse(await file.text());
+    const imported = payload.state ?? payload;
+    if (!imported?.profile || !imported?.applications || !Array.isArray(imported.customJobs) || !Array.isArray(imported.feedJobs)) throw new Error("That file is not a Build Value backup.");
+    localStorage.setItem(BACKUP_KEY, JSON.stringify({ savedAt: new Date().toISOString(), state }));
+    state = hydrateState(imported);
+    jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
+    saveState();
+    render();
+    if (connection.authenticated) await syncConnectedState("import-state");
+    setReceipt("completed", `Backup imported. ${jobs.length} roles and ${Object.keys(state.applications).length} application records verified.`);
+  } catch (problem) {
+    setReceipt("failed", problem.message);
+  } finally {
+    event.target.value = "";
+  }
+});
+
 $("#jobList").addEventListener("click", event => {
   const card = event.target.closest("[data-job-id]");
   if (card) setSelected(card.dataset.jobId, true, event.detail > 0);
 });
 
 $("#attentionStrip").addEventListener("click", event => {
+  activeMode = "search";
+  $("#operationsPanel").open = true;
   $("#stageFilter").value = "attention";
   render();
   $(".opportunityPanel").scrollIntoView({ behavior: event.detail > 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
@@ -432,6 +1110,7 @@ $("#jobDetail").addEventListener("click", async event => {
   const actionTarget = event.target.closest("[data-action]");
   const action = actionTarget?.dataset.action;
   const jobId = $(".detailActions")?.dataset.selectedJob;
+  if (action === "back-results" && !jobId) return setMode("search", true);
   if (!action || !jobId) return;
   const job = jobs.find(item => item.id === jobId);
   const app = applicationFor(jobId);
@@ -513,6 +1192,24 @@ $("#jobDetail").addEventListener("click", async event => {
     if (action === "copy-follow-up") await navigator.clipboard.writeText(app.packet.outreach.followUp).then(() => toast("Follow-up copied."));
     if (action === "copy-portfolio") await navigator.clipboard.writeText(new URL(portfolioHref(app.packet, app.project), location.href).href).then(() => toast("Portable portfolio link copied."));
     if (action === "research-contact") window.open(`https://www.google.com/search?q=${encodeURIComponent(`site:linkedin.com/in "${job.company}" "${job.title}"`)}`, "_blank", "noopener,noreferrer");
+    if (action === "publish-portfolio") {
+      if (app.project?.status !== "completed" || !app.project.artifactUrl) throw new Error("Complete and attach the proof artifact before publishing.");
+      const snapshot = portfolioSnapshot(job, app);
+      await prepareConnectedAction("publish-portfolio", job, { snapshot }, "Publish recruiter portfolio", `PUBLIC TITLE\n${snapshot.title}\n\nINTRO\n${snapshot.intro}\n\nARTIFACT\n${snapshot.projects[0].artifactUrl}\n\nThis creates one revocable public link.`);
+    }
+    if (action === "revoke-portfolio") {
+      if (!app.portfolioPublication?.slug) throw new Error("No active recruiter portfolio was found.");
+      await prepareConnectedAction("revoke-portfolio", job, { slug: app.portfolioPublication.slug }, "Revoke recruiter portfolio", `PUBLIC LINK\n${app.portfolioPublication.url}\n\nThis immediately makes the link unavailable.`);
+    }
+    if (action === "send-gmail") {
+      const to = app.outreach?.contactEmail?.trim();
+      if (!to) throw new Error("Save the recruiter's email first, then review the exact Gmail message.");
+      const subject = app.packet.outreach.subject;
+      const portfolio = app.portfolioPublication?.url || new URL(portfolioHref(app.packet, app.project), location.href).href;
+      const body = `${app.packet.outreach.recruiter}\n\nRole-specific portfolio: ${portfolio}`;
+      const input = { to, subject, body, followUpAt: app.outreach.followUpAt || addDays(localIsoDate(), 4), packetFingerprint: packetFingerprint(app.packet) };
+      await prepareConnectedAction("send-outreach", job, input, "Send Gmail outreach", `TO\n${to}\n\nSUBJECT\n${subject}\n\nBODY\n${body}\n\nFOLLOW-UP\n${input.followUpAt}`);
+    }
     if (action === "open-email") {
       const body = `${app.packet.outreach.recruiter}\n\nPortable portfolio: ${new URL(portfolioHref(app.packet, app.project), location.href).href}`;
       location.href = `mailto:${encodeURIComponent(app.outreach?.contactEmail ?? "")}?subject=${encodeURIComponent(app.packet.outreach.subject)}&body=${encodeURIComponent(body)}`;
@@ -710,6 +1407,16 @@ function fillProfileForm() {
 const requestedCompany = location.hash.slice(1);
 const requestedJob = jobs.find(job => slug(job.company) === requestedCompany);
 if (requestedJob) state.selectedId = requestedJob.id;
-fillProfileForm();
-render();
-refreshOfficialFeeds({ silent: true });
+renderSystemBrief();
+requestAnimationFrame(() => setTimeout(() => {
+  fillProfileForm();
+  renderList();
+  renderDetail();
+  setupVoice();
+  startSystemField();
+  registerServiceWorker();
+  bootstrapConnectedAgent();
+}, 0));
+setInterval(checkLocalAlerts, 60_000);
+document.addEventListener("visibilitychange", checkLocalAlerts);
+setTimeout(() => { if (!document.hidden) refreshOfficialFeeds({ silent: true }); }, 15_000);

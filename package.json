@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "npm run build && node --test tests/job-core.test.mjs"
+    "test": "npm run build && node --test tests/job-core.test.mjs tests/worker.test.mjs",
+    "worker:dev": "npm run build && npx wrangler dev",
+    "worker:deploy": "npm test && npx wrangler deploy"
   }
 }

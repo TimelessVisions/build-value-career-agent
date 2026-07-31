@@ -1,0 +1,14 @@
+{
+  "name": "Build Value Career Command Center",
+  "short_name": "Build Value",
+  "description": "A connected command center for creative career opportunities, proof campaigns, and approved outreach.",
+  "id": "agent.html",
+  "start_url": "agent.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0a0a",
+  "theme_color": "#11110f",
+  "icons": [
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

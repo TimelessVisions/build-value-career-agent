@@ -627,6 +627,19 @@ function hashString(value) {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+function canonicalJson(value) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${Array.from(value, item => item === undefined ? "null" : canonicalJson(item)).join(",")}]`;
+  if (value && Object.getPrototypeOf(value) === Object.prototype) return `{${Object.keys(value).sort().filter(key => value[key] !== undefined).map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  throw new TypeError("Approval payload must contain only JSON values.");
+}
+
+// ponytail: this binds an approval to exact local JSON; replace with a server-signed SHA-256 digest before automated external sending.
+export function approvalPayloadHash(payload) {
+  return `approval-v1-${hashString(canonicalJson(payload))}`;
+}
+
 export function jobSourceFingerprint(job) {
   return hashString(JSON.stringify([
     clean(job.title),
@@ -776,6 +789,134 @@ export function applicationAttention(job, application, profile, now = new Date()
   if (application.outreach?.replyReceivedAt && !application.outreach.replyHandledAt) add("reply", "A reply needs your response.");
   else if (application.outreach?.followUpAt && !application.outreach?.replyReceivedAt && new Date(`${application.outreach.followUpAt}T23:59:59`) <= now) add("follow-up", "Outreach follow-up is due.");
   return { needed: reasons.length > 0, reasons };
+}
+
+export const commandRegistry = Object.freeze([
+  { id: "reply", aliases: ["handle reply", "reply to recruiter"] },
+  { id: "follow-up", aliases: ["show follow ups", "send follow up", "follow up"] },
+  { id: "profile", aliases: ["fix approval", "resolve approval", "complete truth source"] },
+  { id: "verify-source", aliases: ["verify source", "check listing", "review listing"] },
+  { id: "start-project", aliases: ["start proof", "start project"] },
+  { id: "build-project", aliases: ["continue proof", "continue project", "build proof"] },
+  { id: "finish-project", aliases: ["finish proof", "publish proof", "publish artifact"] },
+  { id: "record-outreach", aliases: ["prepare outreach", "start conversation", "draft outreach"] },
+  { id: "approve", aliases: ["approve packet", "review packet"] },
+  { id: "open-application", aliases: ["open application", "apply now"] },
+  { id: "draft", aliases: ["build packet", "create packet", "prepare application"] },
+  { id: "shortlist", aliases: ["save target", "shortlist role", "prepare best role", "prepare the best remote role"] },
+  { id: "refresh-feeds", aliases: ["refresh jobs", "refresh feeds", "find jobs"] },
+  { id: "show-search", aliases: ["show search", "search mode", "show opportunities"] },
+  { id: "show-proof", aliases: ["show proof", "proof mode", "show projects"] },
+  { id: "show-outreach", aliases: ["show outreach", "outreach mode", "show conversations"] },
+  { id: "show-interview", aliases: ["show interviews", "show replies", "replies", "interview mode", "show pipeline"] },
+  { id: "import-role", aliases: ["import role", "add job", "add opportunity"] },
+  { id: "edit-profile", aliases: ["edit profile", "profile facts", "update experience"] },
+  { id: "enable-alerts", aliases: ["enable alerts", "turn on notifications", "notify me"] },
+  { id: "export-backup", aliases: ["export backup", "download state", "back up my data"] }
+].map(command => Object.freeze({ ...command, aliases: Object.freeze(command.aliases) })));
+
+const normalizeCommandText = value => clean(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+export function parseCommand(value) {
+  const text = normalizeCommandText(value);
+  if (!text) return null;
+  for (const command of commandRegistry) {
+    if (command.id === text || command.aliases.some(alias => normalizeCommandText(alias) === text)) return { commandId: command.id, jobQuery: "" };
+  }
+  const proof = text.match(/^continue (.+) proof$/);
+  if (proof) return { commandId: "build-project", jobQuery: proof[1] };
+  return null;
+}
+
+export function resolveCommand(value, jobs = []) {
+  const parsed = parseCommand(value);
+  if (!parsed) return { status: "unknown" };
+  const definition = commandRegistry.find(command => command.id === parsed.commandId);
+  if (!parsed.jobQuery) return { status: "matched", command: definition };
+  const matches = jobs.map(normalizeJob).filter(job => normalizeCommandText(`${job.company} ${job.title}`).includes(parsed.jobQuery));
+  if (matches.length === 1) return { status: "matched", command: { ...definition, jobId: matches[0].id } };
+  if (matches.length > 1) return {
+    status: "ambiguous",
+    choices: matches.map(job => ({ jobId: job.id, label: `${job.title} at ${job.company}` }))
+  };
+  return { status: "unknown" };
+}
+
+export function deriveSystemBrief(state = {}, jobs = [], profile, now = new Date()) {
+  const currentProfile = profile ?? state.profile ?? initialProfile;
+  const current = now instanceof Date ? now : new Date(now);
+  const normalizedJobs = jobs.map(normalizeJob);
+  const applications = state.applications ?? {};
+  const records = normalizedJobs.map(job => {
+    const application = applications[job.id] ?? { status: "discovered", approvedFingerprint: null };
+    return {
+      job,
+      application,
+      attention: applicationAttention(job, application, currentProfile, current),
+      momentum: applicationMomentum(job, application, currentProfile, current)
+    };
+  });
+  const ranked = [...records].sort((left, right) => {
+    const a = rankJob(left.job, currentProfile);
+    const b = rankJob(right.job, currentProfile);
+    for (let index = 0; index < a.length; index += 1) if (a[index] !== b[index]) return b[index] - a[index];
+    return left.job.id.localeCompare(right.job.id);
+  });
+  const openEvents = (state.events ?? []).filter(event => event?.status === "open").sort((left, right) => {
+    const severity = { urgent: 3, warning: 2, info: 1 };
+    return (severity[right.severity] ?? 0) - (severity[left.severity] ?? 0) || String(right.createdAt).localeCompare(String(left.createdAt));
+  });
+  const systemEvent = openEvents[0];
+  const eventRecord = systemEvent?.jobId ? ranked.find(record => record.job.id === systemEvent.jobId) : null;
+  const eventNext = systemEvent ? systemEvent.type === "gmail.reply"
+    ? { code: "reply", step: "outreach", title: "Handle the recruiter reply", detail: "Gmail detected a new response on the approved outreach thread." }
+    : systemEvent.type?.includes("approval")
+      ? { code: "approve", step: "packet", title: "Review the blocked approval", detail: "The connected agent needs your exact approval before it can continue." }
+      : systemEvent.type?.includes("source")
+        ? { code: "verify-source", step: "role", title: "Review the changed source", detail: "The official role source changed and needs a human check." }
+        : systemEvent.type?.includes("failed")
+          ? { code: "refresh-feeds", step: "role", title: "Repair connected monitoring", detail: "A background action failed. Review the connection before relying on it." }
+          : null : null;
+  const hasReason = (record, ...codes) => record.attention.reasons.some(reason => codes.includes(reason.code));
+  const first = predicate => ranked.find(predicate);
+  const selected = eventRecord ??
+    first(record => hasReason(record, "reply")) ??
+    first(record => hasReason(record, "follow-up")) ??
+    first(record => record.application.status === "drafted" && hasReason(record, "packet-blocked")) ??
+    first(record => hasReason(record, "listing-closed", "source-changed", "project-stale", "source-unverified")) ??
+    first(record => record.application.packet && ["planned", "in-progress"].includes(record.application.project?.status ?? "planned")) ??
+    first(record => record.application.project?.status === "completed" && (!record.application.outreach?.sentAt || hasReason(record, "outreach-stale"))) ??
+    first(record => record.application.status === "drafted") ??
+    first(record => record.application.status === "approved") ??
+    first(record => record.application.status === "shortlisted" && !record.application.packet) ??
+    first(record => record.application.status === "discovered");
+  const next = eventNext ?? selected?.momentum.next ?? {
+    code: "refresh-feeds",
+    step: "role",
+    title: "Refresh opportunities",
+    detail: "Check the connected feeds for a stronger current target."
+  };
+  const risk = next.code === "approve" ? "approval" : ["follow-up", "open-application"].includes(next.code) ? "external" : "internal";
+  const mode = next.code === "reply" ? "interview" : ["follow-up", "record-outreach", "approve", "open-application"].includes(next.code) ? "outreach" : ["start-project", "build-project", "finish-project"].includes(next.code) ? "proof" : "search";
+  return {
+    generatedAt: current.toISOString(),
+    mode,
+    vitals: {
+      qualifiedTargets: records.filter(record => record.job.listed !== false && scoreJob(record.job, currentProfile).classification !== "stretch").length,
+      activeProofCampaigns: records.filter(record => record.application.project?.status === "in-progress").length,
+      replies: records.filter(record => hasReason(record, "reply")).length,
+      actionsDue: records.filter(record => record.attention.needed).length + openEvents.filter(event => !event.jobId || !records.some(record => record.job.id === event.jobId && record.attention.needed)).length
+    },
+    priority: {
+      id: next.code,
+      jobId: selected?.job.id ?? null,
+      title: next.title,
+      reason: next.detail,
+      risk,
+      steps: selected?.momentum.steps ?? [],
+      requiresApproval: risk !== "internal"
+    }
+  };
 }
 
 export function transitionApplication(application, nextStatus, fingerprint, profile, sourceFingerprint) {

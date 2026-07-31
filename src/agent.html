@@ -5,9 +5,13 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="description" content="Build Value command center for current creative AI jobs, truthful application packets, and proof sprints.">
     <meta name="theme-color" content="#11110f">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="manifest" href="manifest.webmanifest">
     <title>Command Center - Build Value</title>
-    <link rel="stylesheet" href="styles.css?v=20260731-4">
+    <link rel="stylesheet" href="agent-styles.css?v=20260731-15">
+    <link rel="modulepreload" href="job-agent.js?v=20260731-15">
   </head>
   <body class="agentPage">
     <a class="skipLink" href="#workspace">Skip to workspace</a>
@@ -22,31 +26,83 @@
     </nav>
 
     <main class="commandShell" id="workspace">
-      <header class="commandHeader">
-        <div>
-          <p class="commandKicker">George's creative career agent</p>
-          <h1>Mission control</h1>
-          <p>Current roles, missing proof, truthful packets, and a human approval gate.</p>
+      <section class="commandDeck" id="commandDeck" data-system-state="ready" aria-labelledby="systemHeadline">
+        <canvas class="systemField" id="systemField" aria-hidden="true"></canvas>
+        <div class="commandDeckTop">
+          <div class="systemIdentity">
+            <p>Career intelligence / <span id="systemModeLabel">search mode</span></p>
+            <h1 id="systemHeadline">Your next move is ready.</h1>
+          </div>
+          <button class="connectionPill" id="connectionStatus" type="button" aria-label="Connection status">
+            <span aria-hidden="true"></span><strong>Local command mode</strong>
+          </button>
         </div>
-        <div class="commandActions">
-          <button type="button" class="quietButton" id="refreshJobs">Refresh official feeds</button>
-          <button type="button" class="primaryCompact" data-open="importDialog">Import a role</button>
-        </div>
-      </header>
 
-      <section class="missionStats" aria-label="Pipeline summary">
-        <article><strong id="liveCount">8</strong><span>official roles</span></article>
-        <article><strong id="shortlistCount">0</strong><span>shortlisted</span></article>
-        <article><strong id="packetCount">0</strong><span>packets drafted</span></article>
-        <article><strong id="submittedCount">0</strong><span>submitted</span></article>
-        <div class="syncStatus" id="syncStatus" role="status">Verified snapshot loaded</div>
+        <div class="modeTabs" role="tablist" aria-label="Command center modes">
+          <button type="button" role="tab" aria-selected="true" aria-controls="modeWorkspace" data-mode="search">Search</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="modeWorkspace" data-mode="proof">Proof</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="modeWorkspace" data-mode="outreach">Outreach</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="modeWorkspace" data-mode="interview">Interview</button>
+        </div>
+
+        <div class="alphaGrid">
+          <article class="alphaCard" aria-labelledby="priorityTitle">
+            <div class="alphaMeta"><span id="prioritySignal">Search priority</span><span id="priorityCompany">ElevenLabs / Discovered</span></div>
+            <h2 id="priorityTitle">Save this target</h2>
+            <p id="priorityReason">Shortlist it to unlock a source-bound packet and proof plan.</p>
+            <details class="priorityWhy">
+              <summary>Why this?</summary>
+              <p id="priorityWhy">Selected after checking replies, deadlines, source changes, proof progress, packet readiness, and source-backed fit.</p>
+            </details>
+            <div class="alphaActions">
+              <button type="button" class="actNow" id="actNow"><span>Save target</span><span aria-hidden="true">↗</span></button>
+              <button type="button" class="commandKey" id="openCommand" aria-haspopup="dialog"><span>Commands</span><kbd>Ctrl K</kbd></button>
+            </div>
+            <div class="commandReceipt" id="commandReceipt" role="status" aria-live="polite">System ready. External actions still require your approval.</div>
+          </article>
+
+          <div class="radarReadout" aria-hidden="true">
+            <div class="radarCore"><span></span><strong>BV</strong></div>
+            <span class="radarLabel radarLabelOne">opportunity</span>
+            <span class="radarLabel radarLabelTwo">proof</span>
+            <span class="radarLabel radarLabelThree">reply</span>
+          </div>
+        </div>
+
+        <dl class="systemVitals" aria-label="Live career signals">
+          <div><dt>Qualified targets</dt><dd id="qualifiedCount">3</dd></div>
+          <div><dt>Active proof</dt><dd id="proofCount">0</dd></div>
+          <div><dt>Replies</dt><dd id="replyCount">0</dd></div>
+          <div><dt>Actions due</dt><dd id="dueCount">0</dd></div>
+        </dl>
+
+        <form class="commandDock" id="commandForm" role="search">
+          <label class="visuallyHidden" for="commandInput">Ask the career agent</label>
+          <span class="commandPrompt" aria-hidden="true">⌁</span>
+          <input id="commandInput" name="command" autocomplete="off" placeholder="Tell the agent what to do…">
+          <button class="voiceButton" id="voiceButton" type="button" aria-label="Push to talk" aria-pressed="false"><span aria-hidden="true"></span></button>
+          <button class="runCommand" type="submit">Run</button>
+        </form>
       </section>
 
-      <button class="attentionStrip" id="attentionStrip" type="button">
-        <span>Attention queue</span><strong id="attentionCount">0 roles</strong><small id="attentionSummary">No immediate follow-ups</small>
-      </button>
+      <details class="operationsPanel" id="operationsPanel">
+        <summary><span><strong>Opportunity map</strong><small>Roles, proof rooms, packets, and application history</small></span><span aria-hidden="true">Open workspace</span></summary>
+        <div class="operationsToolbar">
+          <div><strong id="resultSummary">Live role workspace</strong><span class="syncStatus" id="syncStatus" role="status">Verified snapshot loaded</span></div>
+          <div class="commandActions">
+            <button type="button" class="quietButton" id="enableAlerts">Enable alerts</button>
+            <button type="button" class="quietButton" id="exportState">Export backup</button>
+            <label class="quietButton fileButton" for="importState">Import backup<input id="importState" type="file" accept="application/json"></label>
+            <button type="button" class="quietButton" id="refreshJobs">Refresh feeds</button>
+            <button type="button" class="primaryCompact" data-open="importDialog">Import a role</button>
+          </div>
+        </div>
 
-      <div class="workspaceGrid">
+        <button class="attentionStrip" id="attentionStrip" type="button">
+          <span>Attention queue</span><strong id="attentionCount">0 roles</strong><small id="attentionSummary">No immediate follow-ups</small>
+        </button>
+
+        <div class="workspaceGrid" id="modeWorkspace" role="tabpanel" tabindex="0">
         <aside class="filterPanel" aria-label="Opportunity filters">
           <div class="filterIntro">
             <h2>Opportunity map</h2>
@@ -93,8 +149,37 @@
         <section class="detailPanel" id="jobDetail" aria-labelledby="detailTitle" tabindex="-1">
           <div class="detailSkeleton"><span></span><span></span><span></span></div>
         </section>
-      </div>
+        </div>
+      </details>
     </main>
+
+    <dialog id="commandDialog" class="commandPalette" aria-labelledby="commandDialogTitle">
+      <div class="paletteShell">
+        <header><span aria-hidden="true">⌁</span><input id="paletteInput" aria-label="Command" aria-controls="commandResults" autocomplete="off" placeholder="Search or run a command"><kbd>Esc</kbd></header>
+        <p id="commandDialogTitle">Career agent commands</p>
+        <div class="commandResults" id="commandResults" role="listbox" aria-label="Available commands"></div>
+        <footer><span>↑↓ Navigate</span><span>Enter Run</span><span>External actions ask first</span></footer>
+      </div>
+    </dialog>
+
+    <dialog id="commandApprovalDialog" class="agentDialog compactDialog commandApproval">
+      <form method="dialog" id="commandApprovalForm">
+        <header><div><p>Exact action preview</p><h2 id="approvalTitle">Approve action</h2></div><button type="button" class="dialogClose" data-close aria-label="Close approval preview">Close</button></header>
+        <p id="approvalPreview"></p>
+        <p class="approvalBoundary">Only this preview is approved. Any change invalidates the approval.</p>
+        <input id="approvalActionId" type="hidden">
+        <input id="approvalJobId" type="hidden">
+        <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Approve exact action</button></footer>
+      </form>
+    </dialog>
+
+    <dialog id="syncConflictDialog" class="agentDialog compactDialog">
+      <form method="dialog">
+        <header><div><p>Two valid versions</p><h2>Choose the command-center state</h2></div><button type="button" class="dialogClose" data-close aria-label="Close sync choice">Close</button></header>
+        <p>Your phone and the connected agent both contain changes. A backup of this device has already been preserved.</p>
+        <footer><button type="button" class="quietButton" data-sync-choice="server">Use connected version</button><button type="button" class="primaryCompact" data-sync-choice="local">Keep this device</button></footer>
+      </form>
+    </dialog>
 
     <dialog id="profileDialog" class="agentDialog">
       <form method="dialog" id="profileForm">
@@ -195,6 +280,6 @@
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite" aria-hidden="true"></div>
-    <script type="module" src="job-agent.js?v=20260731-4"></script>
+    <script src="command-loader.js?v=20260731-15" defer></script>
   </body>
 </html>
