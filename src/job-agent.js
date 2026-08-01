@@ -11,6 +11,7 @@ import {
   deriveSystemBrief,
   encodePortfolioBrief,
   initialProfile,
+  nextProofDeliverable,
   normalizeJob,
   packetFingerprint,
   parseCommand,
@@ -22,7 +23,7 @@ import {
   transitionApplication,
   validateArtifactUrl,
   validatePacket
-} from "./job-core.js?v=20260731-14";
+} from "./job-core.js?v=20260801-15";
 
 const STORAGE_KEY = "build-value-state-v1";
 const BACKUP_KEY = "build-value-connected-backup-v1";
@@ -254,6 +255,7 @@ function packetMarkup(packet, app) {
   const project = app.project ?? { status: "planned", artifactUrl: "" };
   const completedDeliverables = new Set(project.completedDeliverables ?? []);
   const completedCount = packet.projectBrief.deliverables.filter(item => completedDeliverables.has(item)).length;
+  const nextDeliverable = nextProofDeliverable(app);
   const constraintMarkup = packet.projectBrief.nonBuildableGates?.length
     ? `<p class="projectConstraint"><strong>Cannot be solved by a project</strong>${packet.projectBrief.nonBuildableGates.map(escapeHtml).join(" · ")}</p>`
     : "";
@@ -286,7 +288,7 @@ function packetMarkup(packet, app) {
     <section><h4>Source evidence notes</h4>${packet.evidenceNotes.length ? `<ul class="sourceBullets">${packet.evidenceNotes.map(item => `<li>${escapeHtml(item.text)}<small>Source: ${escapeHtml(item.sourceId)}</small></li>`).join("")}</ul>` : `<p class="packetWarning">Add verified facts before approval.</p>`}</section>
     <section><h4>Cover note</h4><p>${escapeHtml(packet.coverNote)}</p></section>
     <div class="workflowGrid">
-      <section class="sprintBlock" tabindex="-1"><p>Unique project workspace</p><h4>${escapeHtml(packet.projectBrief.title)}</h4><p>${escapeHtml(packet.projectBrief.objective)}</p><p class="projectThesis">${escapeHtml(packet.projectBrief.thesis)}</p>${constraintMarkup}<div class="projectValue"><strong>Value hypothesis</strong><p>${escapeHtml(packet.projectBrief.valueHypothesis)}</p></div><div class="projectProgress"><span>${completedCount}/${packet.projectBrief.deliverables.length} deliverables</span><progress max="${packet.projectBrief.deliverables.length}" value="${completedCount}">${completedCount}</progress></div><ol class="projectChecklist">${packet.projectBrief.deliverables.map((item, index) => `<li><label><input type="checkbox" data-project-step="${index}"${completedDeliverables.has(item) ? " checked" : ""}${project.status !== "in-progress" ? " disabled" : ""}><span>${escapeHtml(item)}</span></label></li>`).join("")}</ol><strong>${escapeHtml(projectLabel)}</strong><div class="packetUtilities">${projectAction}${publicationAction}<a class="quietButton buttonLink" href="${escapeHtml(proofHref)}">Open portable portfolio</a></div></section>
+      <section class="sprintBlock" tabindex="-1"><p>Unique project workspace</p><h4>${escapeHtml(packet.projectBrief.title)}</h4><p>${escapeHtml(packet.projectBrief.objective)}</p><p class="projectThesis">${escapeHtml(packet.projectBrief.thesis)}</p>${constraintMarkup}<div class="projectValue"><strong>Value hypothesis</strong><p>${escapeHtml(packet.projectBrief.valueHypothesis)}</p></div><div class="projectProgress"><span>${completedCount}/${packet.projectBrief.deliverables.length} deliverables</span><progress max="${packet.projectBrief.deliverables.length}" value="${completedCount}">${completedCount}</progress></div><ol class="projectChecklist">${packet.projectBrief.deliverables.map((item, index) => `<li${nextDeliverable?.index === index ? ` class="isCurrent" aria-current="step"` : ""}><label><input type="checkbox" data-project-step="${index}"${completedDeliverables.has(item) ? " checked" : ""}${project.status !== "in-progress" ? " disabled" : ""}><span>${nextDeliverable?.index === index ? `<small>Next task · Step ${index + 1} of ${packet.projectBrief.deliverables.length}</small>` : ""}${escapeHtml(item)}</span></label></li>`).join("")}</ol><strong>${escapeHtml(projectLabel)}</strong><div class="packetUtilities">${projectAction}${publicationAction}<a class="quietButton buttonLink" href="${escapeHtml(proofHref)}">Open portable portfolio</a></div></section>
       <section class="outreachBlock"><p>Outreach sequence</p><h4>Lead with a relevant idea, not a résumé dump.</h4><span class="workflowStatus">${escapeHtml(outreachStatus)}</span>
         <details><summary>Recruiter opener</summary><pre>${escapeHtml(packet.outreach.recruiter)}</pre></details>
         <details><summary>Hiring-manager note</summary><pre>${escapeHtml(packet.outreach.hiringManager)}</pre></details>
@@ -474,7 +476,7 @@ const commandCopy = {
   profile: ["Complete profile", "Add the missing evidence needed for approval."],
   "verify-source": ["Check source", "Check that the opportunity is still live."],
   "start-project": ["Start the proof sprint", "Begin the highest-value role-specific build."],
-  "build-project": ["Continue proof", "Open the next unfinished deliverable."],
+  "build-project": ["Open next proof task", "Open and focus the first unfinished deliverable."],
   "finish-project": ["Publish proof", "Attach the completed HTTPS project."],
   "record-outreach": ["Prepare outreach", "Review the proof-first conversation and follow-up date."],
   approve: ["Approve the exact packet", "Freeze this source-backed version for use."],
@@ -633,8 +635,26 @@ function portfolioSnapshot(job, app) {
   };
 }
 
+function openNextProofDeliverable(job) {
+  const next = nextProofDeliverable(applicationFor(job.id));
+  if (!next) throw new Error("Every proof task is complete. Attach the finished HTTPS artifact next.");
+  state.selectedId = job.id;
+  saveState();
+  history.replaceState(null, "", `#${slug(job.company)}`);
+  $("#operationsPanel").open = true;
+  setMode("proof");
+  const control = $(`#jobDetail [data-project-step="${next.index}"]`);
+  if (!control) throw new Error("The next proof task could not be opened. Refresh and try again.");
+  control.closest("li").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+  control.focus({ preventScroll: true });
+  const message = `Opened step ${next.position} of ${next.total}: ${next.title}`;
+  toast(message);
+  return message;
+}
+
 async function triggerJobAction(commandId, job) {
   if (!job) throw new Error("No matching role is ready for that command.");
+  if (commandId === "build-project") return openNextProofDeliverable(job);
   state.selectedId = job.id;
   saveState();
   render();
@@ -647,7 +667,7 @@ async function triggerJobAction(commandId, job) {
     $("#operationsPanel").open = true;
     return "Official source opened. Confirm it in the workspace after checking.";
   }
-  const mapped = ({ "build-project": "jump-project", "follow-up": "record-outreach", reply: "record-outreach" })[commandId] ?? commandId;
+  const mapped = ({ "follow-up": "record-outreach", reply: "record-outreach" })[commandId] ?? commandId;
   const control = $(`#jobDetail [data-action="${mapped}"]`);
   if (!control) throw new Error("That action is not available for the role's current state.");
   control.click();
@@ -1155,8 +1175,8 @@ $("#jobDetail").addEventListener("click", async event => {
     }
     if (action === "start-project") updateApplication(jobId, current => withProject(current, job, { ...current.project, status: "in-progress", artifactUrl: "", completedDeliverables: current.project?.completedDeliverables ?? [], sourceFingerprint: job.sourceFingerprint, startedAt: current.project?.startedAt ?? new Date().toISOString() }));
     if (action === "jump-project") {
-      $(".sprintBlock").scrollIntoView({ behavior: "auto", block: "start" });
-      $(".sprintBlock").focus({ preventScroll: true });
+      setReceipt("running", "Opening the next unfinished proof task…");
+      setReceipt("completed", openNextProofDeliverable(job));
     }
     if (action === "finish-project") {
       $("#projectJobId").value = jobId;
@@ -1245,9 +1265,19 @@ $("#jobDetail").addEventListener("change", event => {
   const deliverable = app.packet?.projectBrief?.deliverables?.[index];
   if (!job || !deliverable || app.project?.status !== "in-progress") return;
   const completed = new Set(app.project.completedDeliverables ?? []);
-  checkbox.checked ? completed.add(deliverable) : completed.delete(deliverable);
+  const checked = checkbox.checked;
+  checked ? completed.add(deliverable) : completed.delete(deliverable);
+  const next = nextProofDeliverable({ ...app, project: { ...app.project, completedDeliverables: [...completed] } });
   try {
-    updateApplication(jobId, current => withProject(current, job, { ...current.project, completedDeliverables: [...completed] }), `[data-project-step="${index}"]`);
+    const focusSelector = checked && next ? `[data-project-step="${next.index}"]` : checked ? `[data-action="finish-project"]` : `[data-project-step="${index}"]`;
+    updateApplication(jobId, current => withProject(current, job, { ...current.project, completedDeliverables: [...completed] }), focusSelector);
+    if (checked) {
+      const message = next
+        ? `Completed: ${deliverable}. Next is step ${next.position} of ${next.total}: ${next.title}`
+        : "All proof tasks are complete. Attach the finished HTTPS artifact next.";
+      setReceipt("completed", message);
+      toast(message);
+    }
   } catch (problem) {
     toast(problem.message);
   }

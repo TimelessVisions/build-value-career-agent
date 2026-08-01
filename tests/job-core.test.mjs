@@ -12,6 +12,7 @@ import {
   deriveSystemBrief,
   encodePortfolioBrief,
   initialProfile,
+  nextProofDeliverable,
   normalizeJob,
   packetFingerprint,
   proofTheme,
@@ -75,7 +76,11 @@ test("scores from source facts, fingerprints the packet, and guards submission",
   assert.equal(transitionApplication({ status: "drafted", packet: completedPacket }, "approved", packetFingerprint(completedPacket), profile, completedPacket.sourceFingerprint).status, "approved");
 
   assert.equal(applicationMomentum(suno, { status: "drafted", packet, project: { status: "planned" } }, profile).next.code, "start-project");
-  assert.equal(applicationMomentum(suno, { status: "drafted", packet, project: { status: "in-progress", completedDeliverables: [packet.projectBrief.deliverables[0]] } }, profile).next.code, "build-project");
+  const activeProject = { status: "in-progress", completedDeliverables: [packet.projectBrief.deliverables[0]] };
+  const nextDeliverable = nextProofDeliverable({ packet, project: activeProject });
+  assert.deepEqual(nextDeliverable, { title: packet.projectBrief.deliverables[1], index: 1, position: 2, total: packet.projectBrief.deliverables.length, remaining: packet.projectBrief.deliverables.length - 1 });
+  assert.match(applicationMomentum(suno, { status: "drafted", packet, project: activeProject }, profile).next.title, new RegExp(packet.projectBrief.deliverables[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.equal(nextProofDeliverable({ packet, project: { status: "in-progress", completedDeliverables: packet.projectBrief.deliverables } }), null);
   assert.equal(applicationMomentum(suno, { status: "drafted", packet: completedPacket, project: { status: "completed", artifactUrl: "https://example.com/suno-case", completedDeliverables: packet.projectBrief.deliverables } }, profile).next.code, "record-outreach");
   const calendar = buildFollowUpCalendar(suno, { followUpAt: "2026-08-04" }, new Date("2026-07-31T12:00:00Z"));
   assert.match(calendar, /DTSTART:20260804T090000/);

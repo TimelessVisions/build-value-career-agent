@@ -699,12 +699,24 @@ export function validatePacket(packet, profile) {
   return true;
 }
 
+export function nextProofDeliverable(application = {}) {
+  const deliverables = application.packet?.projectBrief?.deliverables ?? [];
+  const completed = new Set(application.project?.completedDeliverables ?? []);
+  const index = deliverables.findIndex(item => !completed.has(item));
+  if (index < 0) return null;
+  return {
+    title: deliverables[index],
+    index,
+    position: index + 1,
+    total: deliverables.length,
+    remaining: deliverables.filter(item => !completed.has(item)).length
+  };
+}
+
 export function applicationMomentum(job, application = {}, profile = initialProfile, now = new Date()) {
   const status = application.status ?? "discovered";
   const project = application.project ?? {};
-  const completedDeliverables = new Set(project.completedDeliverables ?? []);
-  const deliverables = application.packet?.projectBrief?.deliverables ?? [];
-  const remaining = deliverables.filter(item => !completedDeliverables.has(item));
+  const nextDeliverable = nextProofDeliverable(application);
   const attention = applicationAttention(job, application, profile, now);
   const priority = attention.reasons.find(reason => reason.code === "reply" || reason.code === "follow-up");
   const sourceNeedsReview = attention.reasons.some(reason => reason.code === "source-unverified");
@@ -721,7 +733,12 @@ export function applicationMomentum(job, application = {}, profile = initialProf
     try { validatePacket(application.packet, profile); }
     catch (problem) { next = { code: "profile", step: "packet", title: "Complete the truth source", detail: problem.message }; }
     if (!next && (!project.status || project.status === "planned")) next = { code: "start-project", step: "proof", title: "Start the proof sprint", detail: "Turn the biggest evidence gap into a role-specific artifact." };
-    if (!next && project.status === "in-progress" && remaining.length) next = { code: "build-project", step: "proof", title: "Keep building the proof", detail: `${remaining.length} of ${deliverables.length} deliverables remain.` };
+    if (!next && project.status === "in-progress" && nextDeliverable) next = {
+      code: "build-project",
+      step: "proof",
+      title: `Build: ${nextDeliverable.title}`,
+      detail: `Next proof task · Step ${nextDeliverable.position} of ${nextDeliverable.total} · ${nextDeliverable.remaining} remaining.`
+    };
     if (!next && project.status === "in-progress") next = { code: "finish-project", step: "proof", title: "Publish the artifact", detail: "The checklist is complete. Attach the real HTTPS artifact." };
     if (!next && project.status === "completed" && (!application.outreach?.sentAt || outreachNeedsRefresh)) next = {
       code: "record-outreach",

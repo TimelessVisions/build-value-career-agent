@@ -1,5 +1,5 @@
-const CACHE = "build-value-command-v15";
-const CORE = ["agent.html", "agent-styles.css?v=20260731-15", "command-loader.js?v=20260731-15", "job-agent.js?v=20260731-15", "job-core.js?v=20260731-14", "portfolio.html", "favicon.svg", "manifest.webmanifest"];
+const CACHE = "build-value-command-v16";
+const CORE = ["agent.html", "agent-styles.css?v=20260801-16", "command-loader.js?v=20260801-16", "job-agent.js?v=20260801-16", "job-core.js?v=20260801-15", "portfolio.html", "favicon.svg", "manifest.webmanifest"];
 
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(CORE)).then(() => self.skipWaiting())));
 self.addEventListener("activate", event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())));

@@ -1230,7 +1230,7 @@ textarea:focus { border-color: var(--coral); box-shadow: 0 0 0 3px rgba(255,98,6
 .workflowGrid { margin-top: 34px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .packet > .workflowGrid > section { margin: 0; }
 .projectThesis { color: #e1dad2 !important; }
-.projectConstraint { margin-top: 16px !important; padding-left: 12px; border-left: 2px solid var(--danger); color: #b7afa7 !important; font-size: 11px !important; }
+.projectConstraint { margin-top: 16px !important; padding: 12px; border-radius: 11px; color: #c6bdb5 !important; background: rgba(255,119,101,.08); font-size: 11px !important; }
 .projectConstraint > strong { margin: 0 0 6px; color: var(--danger); }
 .projectValue { margin-top: 20px; padding: 16px; border: 1px solid rgba(183,239,228,.16); border-radius: 12px; background: rgba(183,239,228,.045); }
 .projectValue > strong { margin: 0; color: var(--ice); }
@@ -1242,7 +1242,11 @@ textarea:focus { border-color: var(--coral); box-shadow: 0 0 0 3px rgba(255,98,6
 .projectProgress progress::-webkit-progress-value { background: linear-gradient(90deg, var(--coral), var(--pink)); }
 .projectProgress progress::-moz-progress-bar { background: linear-gradient(90deg, var(--coral), var(--pink)); }
 .projectChecklist { margin-top: 12px; padding: 0; list-style: none; display: grid; gap: 7px; }
-.projectChecklist label { min-height: 44px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.11); border-radius: 11px; display: flex; align-items: center; gap: 10px; color: #d3ccc4; background: rgba(8,8,7,.2); font-size: 11px; line-height: 1.35; cursor: pointer; }
+.projectChecklist li { scroll-margin-block: 22vh; }
+.projectChecklist label { min-height: 44px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.11); border-radius: 11px; display: flex; align-items: center; gap: 10px; color: #d3ccc4; background: rgba(8,8,7,.2); font-size: 11px; line-height: 1.35; cursor: pointer; transition: border-color var(--fast), background var(--fast), box-shadow var(--fast); }
+.projectChecklist li.isCurrent label { border-color: rgba(255,105,74,.62); background: rgba(255,105,74,.09); box-shadow: 0 10px 28px rgba(0,0,0,.2); }
+.projectChecklist label > span { display: grid; gap: 5px; }
+.projectChecklist small { color: var(--coral); font: 700 8px/1.2 var(--mono); letter-spacing: .04em; text-transform: uppercase; }
 .projectChecklist input { flex: 0 0 auto; width: 18px; min-height: 18px; padding: 0; accent-color: var(--coral); }
 .projectChecklist input:checked + span { color: #aaa29a; text-decoration: line-through; text-decoration-color: rgba(255,91,59,.7); }
 .projectChecklist input:disabled + span { opacity: .72; }
