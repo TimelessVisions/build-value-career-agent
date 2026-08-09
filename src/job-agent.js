@@ -2,6 +2,7 @@ import {
   approvalPayloadHash,
   applicationAttention,
   applicationMomentum,
+  buildExecutionRun,
   buildFollowUpCalendar,
   buildPacket,
   canonicalizeUrl,
@@ -9,13 +10,18 @@ import {
   createInitialState,
   dedupeJobs,
   deriveSystemBrief,
+  deriveWorkflowStage,
   encodePortfolioBrief,
+  extractResumeCandidates,
+  hydrateProfile,
   initialProfile,
   nextProofDeliverable,
   normalizeJob,
+  outcomeMetrics,
   packetFingerprint,
   parseCommand,
   rankJob,
+  reviewResumeCandidate,
   resolveCommand,
   scoreJob,
   seedJobs,
@@ -57,17 +63,12 @@ function hydrateState(saved) {
     return {
       ...fallback,
       ...saved,
-      profile: {
-        ...fallback.profile,
-        ...saved.profile,
-        skills: Array.isArray(saved.profile?.skills) ? saved.profile.skills : fallback.profile.skills,
-        experience: Array.isArray(saved.profile?.experience) ? saved.profile.experience : fallback.profile.experience,
-        education: Array.isArray(saved.profile?.education) ? saved.profile.education : fallback.profile.education,
-        facts: saved.profile?.facts?.length ? saved.profile.facts : fallback.profile.facts
-      },
+      stateVersion: 2,
+      profile: hydrateProfile(saved.profile, fallback.profile),
       applications,
       customJobs: Array.isArray(saved.customJobs) ? saved.customJobs : [],
-      feedJobs: Array.isArray(saved.feedJobs) ? saved.feedJobs : []
+      feedJobs: Array.isArray(saved.feedJobs) ? saved.feedJobs : [],
+      sourceChecks: saved.sourceChecks && typeof saved.sourceChecks === "object" && !Array.isArray(saved.sourceChecks) ? saved.sourceChecks : {}
     };
   } catch {
     return fallback;
@@ -83,6 +84,7 @@ let state = readState();
 let jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
 let activeMode = deriveSystemBrief(state, jobs, state.profile).mode;
 let currentBrief = null;
+let currentExecutionRun = null;
 let pendingApproval = null;
 let syncTimer = 0;
 const connection = { authenticated: false, revision: 0, capabilities: {}, vapidPublicKey: "", pendingServerState: null, events: [] };
@@ -174,6 +176,7 @@ function stageName(value) {
 
 function renderSystemBrief() {
   currentBrief = deriveSystemBrief({ ...state, events: connection.events }, jobs, state.profile);
+  currentExecutionRun = buildExecutionRun({ ...state, events: connection.events }, jobs, state.profile);
   const attention = jobs.filter(job => attentionFor(job).needed);
   const priorityJob = jobs.find(job => job.id === currentBrief.priority.jobId);
   $("#systemModeLabel").textContent = `${activeMode} mode`;
@@ -183,18 +186,31 @@ function renderSystemBrief() {
     tab.setAttribute("aria-selected", String(selected));
     tab.tabIndex = selected ? 0 : -1;
   }
-  $("#qualifiedCount").textContent = currentBrief.vitals.qualifiedTargets;
-  $("#proofCount").textContent = currentBrief.vitals.activeProofCampaigns;
-  $("#replyCount").textContent = currentBrief.vitals.replies;
-  $("#dueCount").textContent = currentBrief.vitals.actionsDue;
+  const metrics = outcomeMetrics(state, jobs);
+  $("#qualifiedCount").textContent = metrics.applicationsThisWeek;
+  $("#proofCount").textContent = metrics.overdueActions;
+  $("#replyCount").textContent = metrics.interviews;
+  $("#dueCount").textContent = metrics.offers;
+  $("#responseInsight").textContent = metrics.responseRate === "Not enough data"
+    ? "Response rate: Not enough data"
+    : `Response rate: ${metrics.responseRate}% · strongest source: ${metrics.strongestCategory}`;
   $("#prioritySignal").textContent = `${currentBrief.mode} priority`;
-  $("#priorityCompany").textContent = priorityJob ? `${priorityJob.company} / ${stageName(applicationFor(priorityJob.id).status)}` : "Opportunity network";
+  $("#priorityCompany").textContent = currentBrief.priority.id === "profile" ? "Truth source / incomplete" : priorityJob ? `${priorityJob.company} / ${stageName(applicationFor(priorityJob.id).status)}` : "Opportunity network";
   $("#priorityTitle").textContent = currentBrief.priority.title;
-  $("#priorityReason").textContent = currentBrief.priority.reason;
+  $("#priorityReason").textContent = currentExecutionRun.outcome;
+  $("#runFirstStep").textContent = currentExecutionRun.firstStep;
+  $("#runTool").textContent = currentExecutionRun.tool.name;
+  $("#runTimebox").textContent = `${currentExecutionRun.timeboxMinutes} minutes`;
+  $("#runSources").innerHTML = currentExecutionRun.sourceMaterial.map(item => `<li>${escapeHtml(item)}</li>`).join("");
+  $("#runDone").textContent = currentExecutionRun.definitionOfDone;
+  $("#runReceipt").textContent = currentExecutionRun.receipt.label;
+  $("#runPrompt").textContent = currentExecutionRun.workingPrompt;
+  const toolLink = $("#runToolLink");
+  toolLink.hidden = !currentExecutionRun.tool.url;
+  if (currentExecutionRun.tool.url) toolLink.href = currentExecutionRun.tool.url;
+  else toolLink.removeAttribute("href");
   $("#actNow span:first-child").textContent = commandCopy[currentBrief.priority.id]?.[0] ?? "Act now";
-  $("#priorityWhy").textContent = priorityJob
-    ? `Selected across ${jobs.length} roles after checking replies, deadlines, source changes, proof progress, packet readiness, and source-backed fit. Nothing external happens without your review.`
-    : "No role needs a higher-priority move. Refreshing the official feeds is the next useful action.";
+  $("#priorityWhy").textContent = currentExecutionRun.why;
   $("#actNow").disabled = false;
   $("#commandDeck").dataset.systemState = ["reply", "follow-up"].includes(currentBrief.priority.id) ? "urgent" : currentBrief.priority.id === "profile" ? "blocked" : "ready";
   $("#attentionCount").textContent = `${attention.length} role${attention.length === 1 ? "" : "s"}`;
@@ -235,12 +251,12 @@ function momentumMarkup(job, app) {
     "record-outreach": `<button type="button" class="primaryCompact" data-action="record-outreach" data-next-control>Prepare outreach</button>`,
     approve: `<button type="button" class="primaryCompact" data-action="approve" data-next-control>Approve packet</button>`,
     "open-application": `<button type="button" class="primaryCompact" data-action="open-application" data-next-control>Open application</button>`,
+    "record-receipt": `<button type="button" class="primaryCompact" data-action="record-receipt" data-next-control>Record submission receipt</button>`,
     "follow-up": `<button type="button" class="primaryCompact" data-action="record-outreach" data-next-control>Open follow-up</button>`,
     reply: `<button type="button" class="primaryCompact" data-action="record-outreach" data-next-control>Handle reply</button>`,
+    interview: `<button type="button" class="primaryCompact" data-action="record-outreach" data-next-control>Prepare interview</button>`,
     monitor: `<button type="button" class="quietButton" data-action="record-outreach" data-next-control>Update conversation</button>`,
-    "verify-source": job.custom
-      ? `<div class="sourceControls"><a class="quietButton buttonLink" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">Open source</a><button type="button" class="primaryCompact" data-action="confirm-source" data-next-control>Confirm live</button></div>`
-      : `<a class="quietButton buttonLink" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer" data-next-control>Check official source</a>`
+    "verify-source": `<div class="sourceControls"><a class="quietButton buttonLink" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">Open source</a><button type="button" class="primaryCompact" data-action="confirm-source" data-next-control>Confirm live</button></div>`
   };
   return `<section class="momentumPanel" aria-labelledby="momentumTitle">
     <div class="momentumLead"><p>Next best move</p><h3 id="momentumTitle">${escapeHtml(momentum.next.title)}</h3><span>${escapeHtml(momentum.next.detail)}</span></div>
@@ -293,7 +309,7 @@ function packetMarkup(packet, app) {
         <details><summary>Recruiter opener</summary><pre>${escapeHtml(packet.outreach.recruiter)}</pre></details>
         <details><summary>Hiring-manager note</summary><pre>${escapeHtml(packet.outreach.hiringManager)}</pre></details>
         <details><summary>Follow-up</summary><pre>${escapeHtml(packet.outreach.followUp)}</pre></details>
-        <div class="packetUtilities"><button type="button" class="quietButton" data-action="research-contact">Research contact</button><button type="button" class="quietButton" data-action="copy-recruiter">Copy recruiter note</button><button type="button" class="quietButton" data-action="copy-manager">Copy manager note</button><button type="button" class="quietButton" data-action="copy-follow-up">Copy follow-up</button><button type="button" class="quietButton" data-action="copy-portfolio">Copy portfolio link</button>${connection.authenticated && connection.capabilities.gmail && !outreach.gmailMessageId ? `<button type="button" class="primaryCompact" data-action="send-gmail">Review and send with Gmail</button>` : `<button type="button" class="primaryCompact" data-action="open-email">Open email draft</button>`}<button type="button" class="quietButton" data-action="record-outreach">${outreach.sentAt ? "Update conversation" : "Save contact / track sent"}</button>${outreach.followUpAt ? `<button type="button" class="quietButton" data-action="download-reminder">Add calendar reminder</button>` : ""}</div>
+        <div class="packetUtilities"><button type="button" class="quietButton" data-action="research-contact">Research contact</button><button type="button" class="quietButton" data-action="copy-recruiter">Copy recruiter note</button><button type="button" class="quietButton" data-action="copy-manager">Copy manager note</button><button type="button" class="quietButton" data-action="copy-follow-up">Copy follow-up</button><button type="button" class="quietButton" data-action="copy-portfolio">Copy portfolio link</button>${outreach.sentAt ? "" : connection.authenticated && connection.capabilities.gmail && !outreach.gmailMessageId ? `<button type="button" class="primaryCompact" data-action="send-gmail">Review and send with Gmail</button>` : `<button type="button" class="primaryCompact" data-action="open-email">Open email draft</button>`}<button type="button" class="quietButton" data-action="record-outreach">${outreach.sentAt ? "Update conversation" : "Prepare / track outreach"}</button>${outreach.followUpAt ? `<button type="button" class="quietButton" data-action="download-reminder">Add calendar reminder</button>` : ""}</div>
       </section>
     </div>
     <p class="truthNotice">${escapeHtml(packet.truthNotice)}</p>
@@ -350,6 +366,7 @@ function renderDetail() {
       <div class="detailSource"><span>${escapeHtml(job.custom ? "Imported role" : !job.board ? "Official source snapshot" : job.listed === false ? "No longer listed" : job.listed === null ? "Source check unavailable" : "Official source")}</span><a href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">Open source</a></div>
       <h2 id="detailTitle">${escapeHtml(job.title)}</h2>
       <p class="detailCompany">${escapeHtml(job.company)}</p>
+      <p class="workflowStage">Current workflow · ${escapeHtml(deriveWorkflowStage(app).replaceAll("-", " "))}</p>
       <p class="detailSummary">${escapeHtml(job.summary)}</p>
       <dl class="jobFacts"><div><dt>Location</dt><dd>${escapeHtml(job.location)}</dd></div><div><dt>Arrangement</dt><dd>${escapeHtml(job.arrangement)}</dd></div><div><dt>Compensation</dt><dd>${escapeHtml(job.salary)}</dd></div><div><dt>Freshness</dt><dd>${escapeHtml(publication)}<br>${escapeHtml(checked)}</dd></div></dl>
     </header>
@@ -413,16 +430,19 @@ async function refreshOfficialFeeds({ silent = false } = {}) {
     const priorJobs = new Map(jobs.map(job => [job.id, job]));
     const fixedJobs = dedupeJobs([...seedJobs, ...state.customJobs]).map(job => {
       const update = updates.get(job.id);
-      if (!update) return job;
-      const currentSignals = signalsFromDescription(update.descriptionPlain);
-      const next = normalizeJob({
+      const currentSignals = update ? signalsFromDescription(update.descriptionPlain) : [];
+      let next = update ? normalizeJob({
         ...job,
         ...update,
         salary: update.salary || job.salary,
         arrangement: update.arrangement || job.arrangement,
         signals: currentSignals.length ? currentSignals : job.signals,
         verifiedAt: update.checkedAt
-      });
+      }) : job;
+      const sourceCheck = state.sourceChecks[job.id];
+      if (sourceCheck && Date.parse(sourceCheck.verifiedAt) > (Date.parse(next.verifiedAt) || 0)) {
+        next = normalizeJob({ ...next, listed: sourceCheck.listed, verifiedAt: sourceCheck.verifiedAt });
+      }
       const prior = priorJobs.get(job.id) ?? job;
       const application = applicationFor(job.id);
       if (["drafted", "approved"].includes(application.status) && (prior.sourceFingerprint !== next.sourceFingerprint || (next.listed === false && prior.listed !== false))) {
@@ -472,7 +492,9 @@ async function refreshOfficialFeeds({ silent = false } = {}) {
 
 const commandCopy = {
   reply: ["Handle the reply", "Open the conversation that needs you."],
+  interview: ["Prepare interview answers", "Open the scheduled interview record and complete five evidence-backed answers."],
   "follow-up": ["Review follow-up", "Review the saved note before anything leaves the system."],
+  monitor: ["Update application status", "Record only a real reply, interview, outcome, or follow-up change."],
   profile: ["Complete profile", "Add the missing evidence needed for approval."],
   "verify-source": ["Check source", "Check that the opportunity is still live."],
   "start-project": ["Start the proof sprint", "Begin the highest-value role-specific build."],
@@ -481,6 +503,7 @@ const commandCopy = {
   "record-outreach": ["Prepare outreach", "Review the proof-first conversation and follow-up date."],
   approve: ["Approve the exact packet", "Freeze this source-backed version for use."],
   "open-application": ["Open application", "Use the approved packet; submission remains yours."],
+  "record-receipt": ["Record submission receipt", "Save the official confirmation only after the application is accepted."],
   draft: ["Build packet", "Create the resume, proof brief, and outreach from saved facts."],
   shortlist: ["Save target", "Move the strongest current role into the active pipeline."],
   "refresh-feeds": ["Refresh official feeds", "Check employers for current creative and AI roles."],
@@ -608,6 +631,7 @@ async function executeConnectedAction(approval) {
       outreach: {
         ...app.outreach,
         contactEmail: approval.input.to,
+        draftedAt: app.outreach?.draftedAt || new Date().toISOString(),
         sentAt: localIsoDate(),
         followUpAt: approval.input.followUpAt,
         gmailMessageId: result.gmail?.id,
@@ -653,21 +677,21 @@ function openNextProofDeliverable(job) {
 }
 
 async function triggerJobAction(commandId, job) {
+  if (commandId === "profile") {
+    openDialog("profileDialog");
+    return "Profile facts opened.";
+  }
   if (!job) throw new Error("No matching role is ready for that command.");
   if (commandId === "build-project") return openNextProofDeliverable(job);
   state.selectedId = job.id;
   saveState();
   render();
-  if (commandId === "profile") {
-    openDialog("profileDialog");
-    return "Profile facts opened.";
-  }
   if (commandId === "verify-source") {
     window.open(job.url, "_blank", "noopener,noreferrer");
     $("#operationsPanel").open = true;
     return "Official source opened. Confirm it in the workspace after checking.";
   }
-  const mapped = ({ "follow-up": "record-outreach", reply: "record-outreach" })[commandId] ?? commandId;
+  const mapped = ({ "follow-up": "record-outreach", monitor: "record-outreach", reply: "record-outreach", interview: "record-outreach" })[commandId] ?? commandId;
   const control = $(`#jobDetail [data-action="${mapped}"]`);
   if (!control) throw new Error("That action is not available for the role's current state.");
   control.click();
@@ -957,6 +981,11 @@ for (const tab of document.querySelectorAll("[data-mode]")) {
 }
 
 $("#actNow").addEventListener("click", () => executeCommand(currentBrief.priority));
+$("#copyRunPrompt").addEventListener("click", async () => {
+  if (!currentExecutionRun?.workingPrompt) return;
+  await navigator.clipboard.writeText(currentExecutionRun.workingPrompt);
+  setReceipt("completed", "Working prompt copied. Completion still requires the listed evidence receipt.");
+});
 $("#openCommand").addEventListener("click", event => openCommandPalette(event.currentTarget));
 $("#commandForm").addEventListener("submit", event => {
   event.preventDefault();
@@ -1141,13 +1170,17 @@ $("#jobDetail").addEventListener("click", async event => {
       $(".opportunityPanel").focus({ preventScroll: true });
     }
     if (action === "shortlist") updateApplication(jobId, current => transitionApplication(current, "shortlisted"));
-    if (action === "confirm-source" && job.custom) {
-      state.customJobs = state.customJobs.map(item => item.id === jobId ? { ...item, listed: true, verifiedAt: new Date().toISOString() } : item);
+    if (action === "confirm-source") {
+      const verifiedAt = new Date().toISOString();
+      const verifiedJob = { ...job, listed: true, verifiedAt };
+      state.sourceChecks[jobId] = { listed: true, verifiedAt, url: job.url };
+      if (job.custom) state.customJobs = state.customJobs.map(item => item.id === jobId ? verifiedJob : item);
+      else state.feedJobs = dedupeJobs([verifiedJob, ...state.feedJobs.filter(item => item.id !== jobId)]);
       jobs = dedupeJobs([...state.feedJobs, ...seedJobs, ...state.customJobs]);
       saveState();
       render();
       $("#jobDetail [data-next-control]")?.focus({ preventScroll: true });
-      toast("Imported source confirmed live.");
+      toast("Official source confirmed live. The next action was recomputed.");
     }
     if (action === "unshortlist") updateApplication(jobId, current => transitionApplication(current, "discovered"));
     if (action === "back-shortlist") updateApplication(jobId, current => clearPacket(transitionApplication(current, "shortlisted")));
@@ -1166,6 +1199,7 @@ $("#jobDetail").addEventListener("click", async event => {
       validatePacket(app.packet, state.profile);
       if (app.approvedFingerprint !== fingerprint || app.packet.sourceFingerprint !== job.sourceFingerprint) throw new Error("Review and approve the current packet before opening the application.");
       window.open(job.url, "_blank", "noopener,noreferrer");
+      updateApplication(jobId, current => ({ ...current, applicationOpenedAt: new Date().toISOString(), applicationOpenedSourceFingerprint: job.sourceFingerprint }));
       toast("Official application opened. Nothing was submitted automatically.");
     }
     if (action === "record-receipt") {
@@ -1187,14 +1221,25 @@ $("#jobDetail").addEventListener("click", async event => {
     if (action === "reopen-project") updateApplication(jobId, current => withProject(current, job, { ...current.project, status: "in-progress", artifactUrl: "", completedAt: null }));
     if (action === "record-outreach") {
       const outreach = app.outreach ?? {};
+      const includedLink = app.portfolioPublication?.url || app.project?.artifactUrl || new URL(portfolioHref(app.packet, app.project), location.href).href;
       $("#outreachJobId").value = jobId;
       $("#outreachName").value = outreach.contactName ?? "";
       $("#outreachEmail").value = outreach.contactEmail ?? "";
-      $("#outreachSent").value = outreach.sentAt ?? localIsoDate();
-      $("#outreachFollowUp").value = outreach.followUpAt ?? addDays(localIsoDate(), 4);
+      $("#outreachSubject").value = app.packet.outreach.subject;
+      $("#outreachBody").value = app.packet.outreach.recruiter;
+      $("#outreachLink").value = includedLink;
+      $("#outreachPayloadFingerprint").textContent = outreach.payloadHash ?? "Not saved";
+      $("#outreachSent").value = outreach.sentAt ?? "";
+      $("#outreachFollowUp").value = outreach.followUpAt ?? "";
+      $("#outreachReceipt").value = outreach.gmailMessageId ?? outreach.manualReceipt ?? "";
       $("#outreachReplyDate").value = outreach.replyReceivedAt ?? "";
       $("#outreachReplyNote").value = outreach.replyNote ?? "";
       $("#outreachHandled").checked = Boolean(outreach.replyHandledAt);
+      $("#interviewScheduledAt").value = app.interview?.scheduledAt ?? "";
+      $("#interviewNote").value = app.interview?.note ?? "";
+      $("#interviewAnswers").value = (app.interview?.answers ?? []).join("\n");
+      $("#interviewPrepared").checked = Boolean(app.interview?.preparedAt);
+      $("#outcomeStatus").value = app.outcome?.status ?? "";
       $("#outreachMessage").textContent = "";
       openDialog("outreachDialog");
     }
@@ -1225,13 +1270,14 @@ $("#jobDetail").addEventListener("click", async event => {
       const to = app.outreach?.contactEmail?.trim();
       if (!to) throw new Error("Save the recruiter's email first, then review the exact Gmail message.");
       const subject = app.packet.outreach.subject;
-      const portfolio = app.portfolioPublication?.url || new URL(portfolioHref(app.packet, app.project), location.href).href;
+      const portfolio = app.portfolioPublication?.url || app.project?.artifactUrl || new URL(portfolioHref(app.packet, app.project), location.href).href;
       const body = `${app.packet.outreach.recruiter}\n\nRole-specific portfolio: ${portfolio}`;
       const input = { to, subject, body, followUpAt: app.outreach.followUpAt || addDays(localIsoDate(), 4), packetFingerprint: packetFingerprint(app.packet) };
       await prepareConnectedAction("send-outreach", job, input, "Send Gmail outreach", `TO\n${to}\n\nSUBJECT\n${subject}\n\nBODY\n${body}\n\nFOLLOW-UP\n${input.followUpAt}`);
     }
     if (action === "open-email") {
-      const body = `${app.packet.outreach.recruiter}\n\nPortable portfolio: ${new URL(portfolioHref(app.packet, app.project), location.href).href}`;
+      const proofLink = app.portfolioPublication?.url || app.project?.artifactUrl || new URL(portfolioHref(app.packet, app.project), location.href).href;
+      const body = `${app.packet.outreach.recruiter}\n\nProof link: ${proofLink}`;
       location.href = `mailto:${encodeURIComponent(app.outreach?.contactEmail ?? "")}?subject=${encodeURIComponent(app.packet.outreach.subject)}&body=${encodeURIComponent(body)}`;
     }
     if (action === "download-packet") {
@@ -1298,6 +1344,58 @@ for (const dialog of document.querySelectorAll("dialog")) {
   dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
 }
 
+function renderResumeReview() {
+  const queue = state.profile.reviewQueue ?? [];
+  const container = $("#resumeReview");
+  if (!queue.length) {
+    container.innerHTML = '<p class="fieldHelp">No résumé candidates are waiting for review.</p>';
+    return;
+  }
+  container.innerHTML = queue.map(candidate => `<article class="resumeCandidate is-${escapeHtml(candidate.status)}" data-resume-candidate="${escapeHtml(candidate.id)}">
+    <div><strong>${escapeHtml(candidate.label)}</strong><span>${escapeHtml(candidate.status === "review" ? "Needs review" : candidate.status)}</span></div>
+    <label for="resume-${escapeHtml(candidate.id)}">Extracted value</label>
+    <textarea id="resume-${escapeHtml(candidate.id)}" rows="${candidate.kind === "fact" || candidate.kind === "experience" ? 3 : 2}" data-resume-value${candidate.status === "review" ? "" : " disabled"}>${escapeHtml(candidate.value)}</textarea>
+    <small>Source: ${escapeHtml(candidate.sourceText)}</small>
+    ${candidate.status === "review" ? '<div class="resumeCandidateActions"><button type="button" class="quietButton" data-resume-action="reject">Reject</button><button type="button" class="primaryCompact" data-resume-action="confirm">Confirm exact claim</button></div>' : ""}
+  </article>`).join("");
+}
+
+$("#extractResume").addEventListener("click", () => {
+  try {
+    const candidates = extractResumeCandidates($("#resumePaste").value);
+    if (!candidates.length) throw new Error("No conservative candidates found. Use manual entry or the explicit work-history format.");
+    const existing = new Set((state.profile.reviewQueue ?? []).map(candidate => `${candidate.kind}|${candidate.value}|${candidate.provenance?.sourceHash}`));
+    state.profile.reviewQueue = [...(state.profile.reviewQueue ?? []), ...candidates.filter(candidate => !existing.has(`${candidate.kind}|${candidate.value}|${candidate.provenance?.sourceHash}`))].slice(-80);
+    saveState();
+    renderResumeReview();
+    $("#resumeMessage").textContent = `${candidates.length} candidate${candidates.length === 1 ? "" : "s"} extracted. Confirm, edit, or reject each one.`;
+  } catch (problem) {
+    $("#resumeMessage").textContent = problem.message;
+  }
+});
+
+$("#resumeReview").addEventListener("click", event => {
+  const action = event.target.closest("[data-resume-action]")?.dataset.resumeAction;
+  const card = event.target.closest("[data-resume-candidate]");
+  if (!action || !card) return;
+  try {
+    const editedValue = card.querySelector("[data-resume-value]").value;
+    state.profile = reviewResumeCandidate(state.profile, card.dataset.resumeCandidate, action, editedValue);
+    if (action === "confirm") {
+      for (const [jobId, app] of Object.entries(state.applications)) {
+        if (["drafted", "approved"].includes(app.status)) state.applications[jobId] = clearPacket(app);
+      }
+    }
+    saveState();
+    fillProfileForm();
+    renderResumeReview();
+    render();
+    toast(action === "confirm" ? "Claim confirmed with résumé provenance. Prior approvals were cleared." : "Extracted claim rejected.");
+  } catch (problem) {
+    $("#resumeMessage").textContent = problem.message;
+  }
+});
+
 $("#profileForm").addEventListener("submit", event => {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
@@ -1310,7 +1408,9 @@ $("#profileForm").addEventListener("submit", event => {
   const existing = new Map(state.profile.facts.map(fact => [fact.text, fact]));
   const savedExperience = new Map(state.profile.experience.map(item => [[item.role, item.company, item.dates, item.achievement].join("|"), item]));
   const savedEducation = new Map(state.profile.education.map(item => [[item.credential, item.school, item.year].join("|"), item]));
-  state.profile = {
+  const confirmedAt = new Date().toISOString();
+  state.profile = hydrateProfile({
+    ...state.profile,
     name: String(form.get("name")).trim(),
     email: String(form.get("email")).trim(),
     phone: String(form.get("phone")).trim(),
@@ -1318,10 +1418,20 @@ $("#profileForm").addEventListener("submit", event => {
     headline: String(form.get("headline")).trim(),
     mission: String(form.get("mission")).trim(),
     skills: [...new Set(String(form.get("skills")).split(/,|\n/).map(value => value.trim()).filter(Boolean))],
-    experience: experienceRows.map(([role, company, dates, achievement], index) => savedExperience.get([role, company, dates, achievement].join("|")) ?? { id: `experience-${Date.now()}-${index}`, role, company, dates, achievement }),
-    education: educationRows.map(([credential, school, year = ""], index) => savedEducation.get([credential, school, year].join("|")) ?? { id: `education-${Date.now()}-${index}`, credential, school, year }),
-    facts: lines.map((text, index) => existing.get(text) ?? { id: `fact-custom-${Date.now()}-${index}`, text, keywords: [] })
-  };
+    skillsVerified: true,
+    experience: experienceRows.map(([role, company, dates, achievement], index) => {
+      const prior = savedExperience.get([role, company, dates, achievement].join("|"));
+      return prior ? { ...prior, verified: true } : { id: `experience-${Date.now()}-${index}`, role, company, dates, achievement, verified: true, provenance: { type: "manual-entry", confirmedAt } };
+    }),
+    education: educationRows.map(([credential, school, year = ""], index) => {
+      const prior = savedEducation.get([credential, school, year].join("|"));
+      return prior ? { ...prior, verified: true } : { id: `education-${Date.now()}-${index}`, credential, school, year, verified: true, provenance: { type: "manual-entry", confirmedAt } };
+    }),
+    facts: lines.map((text, index) => {
+      const prior = existing.get(text);
+      return prior ? { ...prior, verified: true, provenance: prior.verified ? prior.provenance : { type: "manual-confirmation", confirmedAt } } : { id: `fact-custom-${Date.now()}-${index}`, text, keywords: [], verified: true, provenance: { type: "manual-entry", confirmedAt } };
+    })
+  });
   for (const [jobId, app] of Object.entries(state.applications)) {
     if (["drafted", "approved"].includes(app.status)) state.applications[jobId] = clearPacket(app);
   }
@@ -1361,6 +1471,7 @@ $("#receiptForm").addEventListener("submit", event => {
   event.preventDefault();
   const form = Object.fromEntries(new FormData(event.currentTarget));
   try {
+    if (String(form.reference).trim().length < 4) throw new Error("Add the application ID, confirmation email note, or other submission evidence.");
     updateApplication(form.jobId, current => ({
       ...transitionApplication(current, "submitted", packetFingerprint(current.packet), state.profile, jobs.find(job => job.id === form.jobId)?.sourceFingerprint),
       receipt: { date: form.date, reference: String(form.reference).trim() }
@@ -1396,24 +1507,60 @@ $("#outreachForm").addEventListener("submit", event => {
   event.preventDefault();
   const form = Object.fromEntries(new FormData(event.currentTarget));
   try {
+    const contactEmail = String(form.contactEmail).trim();
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(contactEmail) || /[\r\n]/.test(contactEmail)) throw new Error("Add a valid recipient email.");
     if (form.replyHandled && !form.replyReceivedAt) throw new Error("Add the reply date before marking it handled.");
     if (form.replyReceivedAt && !String(form.replyNote).trim()) throw new Error("Add a short reply or next-step note.");
+    if (form.sentAt && !String(form.manualReceipt).trim()) throw new Error("Add a provider receipt or truthful sent-thread note before recording outreach as sent.");
+    if (form.sentAt && !form.followUpAt) throw new Error("Add the follow-up date for sent outreach.");
+    if (form.interviewScheduledAt && !String(form.interviewNote).trim()) throw new Error("Add the interview confirmation or preparation note.");
+    if (form.interviewPrepared && !form.interviewScheduledAt) throw new Error("Add the scheduled interview before marking preparation complete.");
+    const interviewAnswers = String(form.interviewAnswers).split(/\r?\n/).map(answer => answer.trim()).filter(Boolean);
+    if (form.interviewPrepared && interviewAnswers.length < 5) throw new Error("Add five separate evidence-backed answers before marking interview preparation complete.");
+    if (form.outcomeStatus && !String(form.interviewNote).trim()) throw new Error("Add a short evidence note for the recorded outcome.");
     const prior = applicationFor(form.jobId).outreach ?? {};
+    const preparedPayload = {
+      to: contactEmail,
+      subject: String(form.preparedSubject),
+      body: String(form.preparedBody),
+      link: validateArtifactUrl(form.preparedLink),
+      followUpAt: form.followUpAt || ""
+    };
+    const payloadHash = approvalPayloadHash(preparedPayload);
     updateApplication(form.jobId, current => ({
       ...current,
       outreach: {
         contactName: String(form.contactName).trim(),
-        contactEmail: String(form.contactEmail).trim(),
+        contactEmail,
+        draftedAt: prior.draftedAt || new Date().toISOString(),
         sentAt: form.sentAt,
         followUpAt: form.followUpAt,
+        manualReceipt: String(form.manualReceipt).trim(),
         replyReceivedAt: form.replyReceivedAt || "",
         replyNote: String(form.replyNote).trim(),
         replyHandledAt: form.replyHandled ? prior.replyHandledAt || new Date().toISOString() : null,
-        packetFingerprint: current.packet ? packetFingerprint(current.packet) : prior.packetFingerprint ?? null
-      }
+        packetFingerprint: current.packet ? packetFingerprint(current.packet) : prior.packetFingerprint ?? null,
+        preparedSubject: preparedPayload.subject,
+        preparedBody: preparedPayload.body,
+        includedLink: preparedPayload.link,
+        payloadHash
+      },
+      interview: form.interviewScheduledAt ? {
+        ...(current.interview ?? {}),
+        scheduledAt: form.interviewScheduledAt,
+        note: String(form.interviewNote).trim(),
+        answers: interviewAnswers,
+        preparedAt: form.interviewPrepared ? current.interview?.preparedAt || new Date().toISOString() : null,
+        recordedAt: current.interview?.recordedAt || new Date().toISOString()
+      } : current.interview ?? null,
+      outcome: form.outcomeStatus ? {
+        status: form.outcomeStatus,
+        note: String(form.interviewNote).trim(),
+        recordedAt: current.outcome?.status === form.outcomeStatus ? current.outcome.recordedAt : new Date().toISOString()
+      } : null
     }));
     event.currentTarget.closest("dialog").close();
-    toast(form.replyReceivedAt ? "Reply tracked." : "Outreach and follow-up tracked.");
+    toast(form.replyReceivedAt ? "Reply tracked." : form.sentAt ? "Outreach receipt and follow-up tracked." : "Exact outreach payload prepared. Nothing was sent.");
   } catch (problem) {
     $("#outreachMessage").textContent = problem.message;
   }
@@ -1432,16 +1579,20 @@ function fillProfileForm() {
   $("#profileExperience").value = state.profile.experience.map(item => [item.role, item.company, item.dates, item.achievement].join(" | ")).join("\n");
   $("#profileEducation").value = state.profile.education.map(item => [item.credential, item.school, item.year].filter(Boolean).join(" | ")).join("\n");
   $("#profileFacts").value = state.profile.facts.map(fact => fact.text).join("\n");
+  renderResumeReview();
 }
 
 const requestedCompany = location.hash.slice(1);
 const requestedJob = jobs.find(job => slug(job.company) === requestedCompany);
 if (requestedJob) state.selectedId = requestedJob.id;
 renderSystemBrief();
-requestAnimationFrame(() => setTimeout(() => {
-  fillProfileForm();
+$("#operationsPanel").addEventListener("toggle", event => {
+  if (!event.currentTarget.open || event.currentTarget.dataset.rendered === "true") return;
   renderList();
   renderDetail();
+  event.currentTarget.dataset.rendered = "true";
+});
+requestAnimationFrame(() => setTimeout(() => {
   setupVoice();
   startSystemField();
   registerServiceWorker();
