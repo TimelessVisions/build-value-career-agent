@@ -837,11 +837,16 @@ async function bootstrapConnectedAgent() {
       return;
     }
     if (!response.ok) throw new Error(data.error);
-    connection.authenticated = true;
+    connection.authenticated = Boolean(data.capabilities?.storage);
     connection.revision = data.revision ?? 0;
     connection.capabilities = data.capabilities ?? {};
     connection.vapidPublicKey = data.vapidPublicKey ?? "";
     connection.events = Array.isArray(data.events) ? data.events : [];
+    if (!connection.authenticated) {
+      status.dataset.connected = "false";
+      status.querySelector("strong").textContent = "Live feeds / local state";
+      return;
+    }
     status.dataset.connected = "true";
     status.querySelector("strong").textContent = data.capabilities?.gmailPolling ? "Connected / monitoring" : "Connected / state sync";
     if (data.state && data.revision > 0 && Object.keys(data.state).length) {
