@@ -189,6 +189,7 @@ async function reconcileGmailSend(env, jobId, input, gmail) {
       outreach: {
         ...application.outreach,
         contactEmail: normalizeOutreach(input).to,
+        draftedAt: application.outreach?.draftedAt || new Date().toISOString(),
         sentAt: new Date().toISOString().slice(0, 10),
         followUpAt: input.followUpAt,
         gmailMessageId: gmail.id,

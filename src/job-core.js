@@ -1,6 +1,17 @@
 const VERIFIED_AT = "2026-07-30T16:00:00-04:00";
 
+export const PROFILE_VERSION = 3;
+
+const STARTER_FACT_IDS = new Set(["fact-higgsfield", "fact-fl-studio", "fact-work-style", "fact-eligibility"]);
+const confirmationProvenance = provenance => Boolean(provenance) && (
+  provenance.type === "manual-confirmation"
+  || (provenance.type === "resume-text" && Boolean(provenance.confirmedAt))
+  || (provenance.type === "truth-workflow-confirmation" && Boolean(provenance.confirmedAt))
+);
+const confirmed = item => Boolean(item) && item.verified === true && item.status !== "rejected" && confirmationProvenance(item.provenance);
+
 export const initialProfile = {
+  profileVersion: PROFILE_VERSION,
   name: "George Garkavyi",
   email: "",
   phone: "",
@@ -8,30 +19,41 @@ export const initialProfile = {
   headline: "Creative AI producer building toward creative direction",
   mission: "Grow into a creative director through hands-on creative AI work.",
   skills: ["Higgsfield", "FL Studio", "Creative AI workflows"],
+  skillsVerified: false,
   experience: [],
   education: [],
   facts: [
     {
       id: "fact-higgsfield",
       text: "I use Higgsfield for recent AI visual work.",
-      keywords: ["higgsfield", "ai video", "ai visuals", "visual storytelling", "creative ai"]
+      keywords: ["higgsfield", "ai video", "ai visuals", "visual storytelling", "creative ai"],
+      verified: false,
+      provenance: { type: "starter-suggestion" }
     },
     {
       id: "fact-fl-studio",
       text: "I use FL Studio for recent music and sound work.",
-      keywords: ["fl studio", "music production", "sound design", "audio"]
+      keywords: ["fl studio", "music production", "sound design", "audio"],
+      verified: false,
+      provenance: { type: "starter-suggestion" }
     },
     {
       id: "fact-work-style",
       text: "I work best behind the scenes, combining creativity with AI optimization.",
-      keywords: ["creative optimization", "ai workflows", "workflow optimization", "creative production", "behind the scenes"]
+      keywords: ["creative optimization", "ai workflows", "workflow optimization", "creative production", "behind the scenes"],
+      verified: false,
+      provenance: { type: "starter-suggestion" }
     },
     {
       id: "fact-eligibility",
       text: "I am authorized to work in the US and target Jersey City, Manhattan, and remote-capable roles.",
-      keywords: ["us work authorization", "new york", "jersey city", "remote"]
+      keywords: ["us work authorization", "new york", "jersey city", "remote"],
+      verified: false,
+      provenance: { type: "starter-suggestion" }
     }
-  ]
+  ],
+  skillConfirmations: [],
+  reviewQueue: []
 };
 
 export const seedJobs = [
@@ -263,6 +285,231 @@ export const seedJobs = [
 const clean = value => String(value ?? "").trim();
 const lower = value => clean(value).toLowerCase();
 
+export function hydrateProfile(saved, fallback = initialProfile) {
+  const validSaved = saved && typeof saved === "object" && !Array.isArray(saved) && Object.keys(saved).length;
+  const source = validSaved ? saved : fallback;
+  const sourceVersion = Number(source.profileVersion || 0);
+  const legacy = sourceVersion < PROFILE_VERSION;
+  const rawQueue = (Array.isArray(source.reviewQueue) ? source.reviewQueue : []).filter(candidate =>
+    candidate && typeof candidate === "object" && ["review", "confirmed", "rejected"].includes(candidate.status)
+  );
+  const candidateKey = candidate => {
+    const sourceItemId = clean(candidate.provenance?.sourceItemId);
+    if (sourceItemId) return `${candidate.kind}|source:${sourceItemId}`;
+    return `${candidate.kind}|value:${lower(candidate.value)}|origin:${clean(candidate.provenance?.sourceHash || candidate.sourceText)}`;
+  };
+  const reviewQueueByKey = new Map();
+  for (const candidate of rawQueue) {
+    const key = candidateKey(candidate);
+    const existing = reviewQueueByKey.get(key);
+    if (!existing || (existing.status === "review" && candidate.status !== "review")) reviewQueueByKey.set(key, structuredClone(candidate));
+  }
+  const queueReceipt = (kind, sourceItemId, value) => [...reviewQueueByKey.values()].find(candidate =>
+    candidate.kind === kind
+    && candidate.status === "confirmed"
+    && Boolean(candidate.reviewedAt || candidate.provenance?.confirmedAt)
+    && (clean(candidate.provenance?.sourceItemId) === sourceItemId || lower(candidate.value) === lower(value))
+  );
+  const legacyProvenance = provenance => {
+    const prior = provenance && typeof provenance === "object" ? structuredClone(provenance) : {};
+    if (prior.type === "legacy-profile-review") return prior;
+    return { ...prior, type: "legacy-profile-review", previousType: clean(prior.type) || "unversioned-profile" };
+  };
+  const confirmedProvenance = (item, kind, id, value) => {
+    if (item?.verified !== true) return null;
+    if (confirmationProvenance(item.provenance)) return structuredClone(item.provenance);
+    const receipt = queueReceipt(kind, id, value);
+    if (!receipt) return null;
+    return { type: "manual-confirmation", confirmedAt: receipt.reviewedAt || receipt.provenance.confirmedAt, reviewCandidateId: receipt.id };
+  };
+  const addLegacyCandidate = (kind, label, id, value) => {
+    const candidate = {
+      id: `legacy-${kind}-${hashString(`${id}|${value}`)}`,
+      kind,
+      label,
+      value,
+      sourceText: "Saved in a previous Build Value profile.",
+      status: "review",
+      provenance: { type: "legacy-profile-review", sourceItemId: id }
+    };
+    const key = candidateKey(candidate);
+    if (!reviewQueueByKey.has(key)) reviewQueueByKey.set(key, candidate);
+  };
+  const facts = (Array.isArray(source.facts) ? source.facts : fallback.facts).map((fact, index) => {
+    const id = clean(fact?.id) || `fact-migrated-${hashString(`${clean(fact?.text)}|${index}`)}`;
+    const text = clean(fact?.text);
+    const receiptProvenance = confirmedProvenance(fact, "fact", id, text);
+    const verified = Boolean(receiptProvenance) && fact?.verified !== false;
+    const needsLegacyReview = !verified && (legacy || STARTER_FACT_IDS.has(id) || ["legacy-profile", "legacy-profile-review"].includes(fact?.provenance?.type));
+    const normalized = {
+      ...fact,
+      id,
+      text,
+      keywords: Array.isArray(fact?.keywords) ? fact.keywords.map(clean).filter(Boolean) : [],
+      verified,
+      provenance: verified ? receiptProvenance : needsLegacyReview ? legacyProvenance(fact?.provenance) : fact?.provenance && typeof fact.provenance === "object" ? structuredClone(fact.provenance) : { type: "unreviewed-profile" }
+    };
+    if (text && needsLegacyReview) addLegacyCandidate("fact", "Saved profile claim", id, text);
+    return normalized;
+  }).filter(fact => fact.text);
+  const normalizeHistory = (items, kind) => (Array.isArray(items) ? items : []).map((item, index) => {
+    const id = clean(item?.id) || `${kind}-migrated-${hashString(`${JSON.stringify(item)}|${index}`)}`;
+    const value = kind === "experience"
+      ? [item?.role, item?.company, item?.dates, item?.achievement].map(clean).join(" | ")
+      : [item?.credential, item?.school, item?.year].map(clean).filter(Boolean).join(" | ");
+    const receiptProvenance = confirmedProvenance(item, kind, id, value);
+    const verified = Boolean(receiptProvenance) && item?.verified !== false;
+    const needsLegacyReview = !verified && (legacy || ["legacy-profile", "legacy-profile-review"].includes(item?.provenance?.type));
+    const normalized = {
+      ...item,
+      id,
+      verified,
+      provenance: verified ? receiptProvenance : needsLegacyReview ? legacyProvenance(item?.provenance) : item?.provenance && typeof item.provenance === "object" ? structuredClone(item.provenance) : { type: "unreviewed-profile" }
+    };
+    if (kind === "experience" && value && needsLegacyReview) addLegacyCandidate("experience", "Saved work-history achievement", id, value);
+    return normalized;
+  });
+  const skills = (Array.isArray(source.skills) ? source.skills : fallback.skills).map(clean).filter(Boolean);
+  const skillConfirmations = (Array.isArray(source.skillConfirmations) ? source.skillConfirmations : [])
+    .filter(receipt => receipt && clean(receipt.value))
+    .map(receipt => ({ ...structuredClone(receipt), value: clean(receipt.value) }));
+  for (const candidate of reviewQueueByKey.values()) {
+    if (candidate.kind !== "skill" || candidate.status !== "confirmed" || !Boolean(candidate.reviewedAt || candidate.provenance?.confirmedAt)) continue;
+    const value = clean(candidate.value);
+    if (!skillConfirmations.some(receipt => lower(receipt.value) === lower(value) && confirmed(receipt))) {
+      skillConfirmations.push({ value, verified: true, provenance: candidate.provenance?.type === "resume-text"
+        ? { ...candidate.provenance, confirmedAt: candidate.provenance.confirmedAt || candidate.reviewedAt }
+        : { type: "manual-confirmation", confirmedAt: candidate.reviewedAt || candidate.provenance.confirmedAt, reviewCandidateId: candidate.id } });
+    }
+  }
+  const confirmedSkillSet = new Set(skillConfirmations.filter(confirmed).map(receipt => lower(receipt.value)));
+  if (legacy) {
+    for (const skill of skills) if (!confirmedSkillSet.has(lower(skill))) addLegacyCandidate("skill", "Saved skill", `skill-${hashString(lower(skill))}`, skill);
+  }
+  const experience = normalizeHistory(source.experience, "experience");
+  const education = normalizeHistory(source.education, "education");
+  const reviewQueue = [...reviewQueueByKey.values()];
+  return {
+    ...structuredClone(fallback),
+    ...source,
+    profileVersion: PROFILE_VERSION,
+    skills,
+    skillsVerified: Boolean(skills.length) && skills.every(skill => confirmedSkillSet.has(lower(skill))),
+    skillConfirmations,
+    experience,
+    education,
+    facts,
+    reviewQueue
+  };
+}
+
+function confirmedProfileSkills(profile = initialProfile) {
+  const receipts = new Set((profile.skillConfirmations ?? []).filter(confirmed).map(receipt => lower(receipt.value)));
+  return [...new Set((profile.skills ?? []).map(clean).filter(skill => receipts.has(lower(skill))))];
+}
+
+export function confirmedProfileFacts(profile = initialProfile) {
+  return (profile.facts ?? []).filter(confirmed);
+}
+
+export function profileReadiness(profile = initialProfile) {
+  const contact = Boolean(clean(profile.email) || clean(profile.phone));
+  const workHistory = (profile.experience ?? []).some(item => confirmed(item)
+    && [item.role, item.company, item.dates, item.achievement].every(clean));
+  const evidence = workHistory || confirmedProfileFacts(profile).length > 0;
+  const missing = [!contact && "contact method", !workHistory && "verified work-history achievement"].filter(Boolean);
+  return { ready: missing.length === 0, contact, workHistory, evidence, missing };
+}
+
+export function extractResumeCandidates(value, importedAt = new Date().toISOString()) {
+  const text = String(value ?? "").replace(/\r\n?/g, "\n").trim();
+  if (!text) return [];
+  if (text.length > 100_000) throw new Error("Résumé text must be under 100,000 characters.");
+  const sourceHash = hashString(text);
+  const candidates = [];
+  const add = (kind, label, candidateValue, sourceText) => {
+    const normalized = clean(candidateValue);
+    if (!normalized || candidates.some(item => item.kind === kind && item.value === normalized)) return;
+    candidates.push({
+      id: `resume-${sourceHash}-${candidates.length}`,
+      kind,
+      label,
+      value: normalized,
+      sourceText: clean(sourceText || normalized).slice(0, 1_000),
+      status: "review",
+      provenance: { type: "resume-text", importedAt, sourceHash }
+    });
+  };
+  const email = text.match(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i)?.[0];
+  if (email) add("contact.email", "Email", email, email);
+  const phone = text.match(/(?:\+?1[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]\d{3}[ .-]\d{4}\b/)?.[0];
+  if (phone) add("contact.phone", "Phone", phone, phone);
+  for (const line of text.split("\n").map(clean).filter(Boolean)) {
+    const parts = line.split("|").map(clean);
+    if (parts.length === 4 && parts.every(Boolean) && /\d{4}|present|current/i.test(parts[2])) {
+      add("experience", "Work-history achievement", parts.join(" | "), line);
+      continue;
+    }
+    const skills = line.match(/^skills?\s*:\s*(.+)$/i)?.[1];
+    if (skills) {
+      for (const skill of skills.split(/,|•|;/).map(clean).filter(Boolean).slice(0, 20)) add("skill", "Skill", skill, line);
+      continue;
+    }
+    const bullet = line.match(/^(?:[-*•]\s+)(.{12,500})$/)?.[1];
+    if (bullet && !email?.includes(bullet) && !phone?.includes(bullet)) add("fact", "Evidence statement", bullet, line);
+  }
+  return candidates.slice(0, 40);
+}
+
+export function reviewResumeCandidate(profile, candidateId, action, editedValue) {
+  if (!["confirm", "reject"].includes(action)) throw new Error("Choose confirm or reject.");
+  const current = hydrateProfile(profile);
+  const index = current.reviewQueue.findIndex(candidate => candidate.id === candidateId);
+  if (index < 0) throw new Error("Review candidate not found.");
+  const candidate = current.reviewQueue[index];
+  if (candidate.status !== "review") throw new Error("That evidence candidate was already reviewed.");
+  if (action === "reject") {
+    current.reviewQueue[index] = { ...candidate, status: "rejected", reviewedAt: new Date().toISOString() };
+    return hydrateProfile(current);
+  }
+  const value = clean(editedValue ?? candidate.value);
+  if (!value) throw new Error("Confirmed evidence cannot be empty.");
+  const confirmedAt = new Date().toISOString();
+  const provenance = candidate.provenance?.type === "resume-text"
+    ? { ...candidate.provenance, confirmedAt, sourceText: candidate.sourceText }
+    : { type: "manual-confirmation", confirmedAt, reviewCandidateId: candidate.id, sourceText: candidate.sourceText };
+  const sourceItemId = clean(candidate.provenance?.sourceItemId);
+  if (candidate.kind === "contact.email") {
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value)) throw new Error("Enter a valid email before confirming.");
+    current.email = value;
+  } else if (candidate.kind === "contact.phone") {
+    if (value.replace(/\D/g, "").length < 10) throw new Error("Enter a valid phone number before confirming.");
+    current.phone = value;
+  } else if (candidate.kind === "experience") {
+    const [role, company, dates, achievement, ...extra] = value.split("|").map(clean);
+    if (extra.length || ![role, company, dates, achievement].every(Boolean)) throw new Error("Use Role | Company | Dates | Achievement.");
+    const item = { id: sourceItemId || `experience-${hashString(value)}`, role, company, dates, achievement, verified: true, provenance };
+    const sourceIndex = current.experience.findIndex(entry => entry.id === sourceItemId);
+    if (sourceIndex >= 0) current.experience[sourceIndex] = { ...current.experience[sourceIndex], ...item };
+    else current.experience.push(item);
+  } else if (candidate.kind === "skill") {
+    if (value.length > 120 || /[\r\n]/.test(value)) throw new Error("Keep a confirmed skill to one short line.");
+    const sourceValue = clean(candidate.value);
+    current.skills = [...new Set([...(current.skills ?? []).map(skill => lower(skill) === lower(sourceValue) ? value : skill), value])];
+    current.skillConfirmations = [
+      ...(current.skillConfirmations ?? []).filter(receipt => lower(receipt.value) !== lower(value) && lower(receipt.value) !== lower(sourceValue)),
+      { value, verified: true, provenance }
+    ];
+  } else if (candidate.kind === "fact") {
+    if (value.length > 500 || /[\r\n]/.test(value)) throw new Error("Keep a confirmed evidence statement to one line.");
+    const sourceIndex = current.facts.findIndex(entry => entry.id === sourceItemId);
+    if (sourceIndex >= 0) current.facts[sourceIndex] = { ...current.facts[sourceIndex], text: value, verified: true, provenance };
+    else current.facts.push({ id: `fact-resume-${hashString(value)}`, text: value, keywords: [], verified: true, provenance });
+  } else throw new Error("Unsupported résumé candidate.");
+  current.reviewQueue[index] = { ...candidate, value, status: "confirmed", reviewedAt: confirmedAt, provenance: { ...candidate.provenance, confirmedAt } };
+  return hydrateProfile(current);
+}
+
 const signalCatalog = [
   ["AI-native creative workflows", ["ai workflow", "generative ai", "ai-native", "ai native"]],
   ["AI video workflows", ["ai video", "generative video", "video generation"]],
@@ -364,6 +611,31 @@ function signalEvidence(signal, facts) {
     const haystack = `${lower(fact.text)} ${(fact.keywords ?? []).map(lower).join(" ")}`;
     return signal.keywords.some(keyword => keyword && haystack.includes(keyword));
   });
+}
+
+export function listingFreshness(job, now = new Date(), maxAgeDays = 7) {
+  if (job.listed === false) return "closed";
+  if (job.listed !== true) return "unverified";
+  const checkedAt = Date.parse(job.verifiedAt || "");
+  if (!Number.isFinite(checkedAt)) return "unverified";
+  return now.getTime() - checkedAt > maxAgeDays * 86_400_000 ? "stale" : "live";
+}
+
+function profileEvidence(profile) {
+  const facts = confirmedProfileFacts(profile);
+  const skills = confirmedProfileSkills(profile).map(skill => ({
+    id: `skill-${hashString(clean(skill))}`,
+    text: clean(skill),
+    keywords: [clean(skill)],
+    provenance: { type: "profile-skill" }
+  })).filter(item => item.text);
+  const experience = (profile.experience ?? []).filter(confirmed).map(item => ({
+    id: clean(item.id),
+    text: [item.role, item.company, item.achievement].map(clean).filter(Boolean).join(" · "),
+    keywords: [item.role, item.company, item.achievement].map(clean).filter(Boolean),
+    provenance: item.provenance ?? { type: "work-history" }
+  })).filter(item => item.id && item.text);
+  return [...facts, ...skills, ...experience];
 }
 
 function isHardGate(job, signal) {
@@ -474,10 +746,11 @@ function packetNarrative(job, profile, evidence, experience, project, projectPro
 
 export function scoreJob(job, profile = initialProfile) {
   const normalized = normalizeJob(job);
+  const evidencePool = profileEvidence(profile);
   const matched = [];
   const missing = [];
   for (const signal of normalized.signals) {
-    const evidence = signalEvidence(signal, profile.facts ?? []);
+    const evidence = signalEvidence(signal, evidencePool);
     (evidence.length ? matched : missing).push({ ...signal, evidence });
   }
   const coverage = normalized.signals.length ? matched.length / normalized.signals.length : 0;
@@ -500,7 +773,7 @@ export function scoreJob(job, profile = initialProfile) {
   };
 }
 
-export function rankJob(job, profile = initialProfile) {
+export function rankJob(job, profile = initialProfile, now = new Date()) {
   const normalized = normalizeJob(job);
   const fit = scoreJob(normalized, profile);
   const missionTokens = new Set(lower(profile.mission).split(/[^a-z0-9]+/).filter(token => token.length >= 4));
@@ -508,8 +781,9 @@ export function rankJob(job, profile = initialProfile) {
   const missionScore = [...missionTokens].filter(token => jobText.includes(token)).length + Number(normalized.northStar);
   const place = `${normalized.arrangement} ${normalized.location}`;
   const locationScore = /remote/i.test(place) ? 2 : /new york|nyc|manhattan|jersey city|new jersey/i.test(place) ? 1 : 0;
+  const freshness = ({ closed: 0, unverified: 1, stale: 1, live: 2 })[listingFreshness(normalized, now)];
   return [
-    normalized.listed === false ? 0 : 1,
+    freshness,
     ({ ready: 2, bridgeable: 1, stretch: 0 })[fit.classification],
     fit.hardGateCount ? fit.hardGateMatched / fit.hardGateCount : 1,
     fit.coverage,
@@ -519,13 +793,26 @@ export function rankJob(job, profile = initialProfile) {
   ];
 }
 
+export function topActionableRoles(jobs = [], profile = initialProfile, now = new Date(), limit = 3) {
+  return jobs.map(normalizeJob)
+    .filter(job => listingFreshness(job, now) === "live" && scoreJob(job, profile).classification !== "stretch")
+    .sort((left, right) => {
+      const a = rankJob(left, profile, now);
+      const b = rankJob(right, profile, now);
+      for (let index = 0; index < a.length; index += 1) if (a[index] !== b[index]) return b[index] - a[index];
+      return left.id.localeCompare(right.id);
+    }).slice(0, limit);
+}
+
 export function buildPacket(job, profile = initialProfile, project = {}) {
   const normalized = normalizeJob(job);
   const fit = scoreJob(normalized, profile);
-  const evidence = [...new Map(fit.matched.flatMap(signal => signal.evidence).map(fact => [fact.id, fact])).values()];
+  const verifiedFacts = new Map(profileEvidence(profile).map(fact => [fact.id, fact]));
+  const evidence = [...new Map(fit.matched.flatMap(signal => signal.evidence)
+    .filter(item => verifiedFacts.has(item.id)).map(fact => [fact.id, fact])).values()];
   const roleKeywords = normalized.signals.flatMap(signal => signal.keywords);
   const relevance = value => roleKeywords.reduce((score, keyword) => score + Number(lower(value).includes(keyword)), 0);
-  const experience = (profile.experience ?? []).map(item => ({
+  const experience = (profile.experience ?? []).filter(confirmed).map(item => ({
     sourceId: clean(item.id),
     role: clean(item.role),
     company: clean(item.company),
@@ -533,7 +820,7 @@ export function buildPacket(job, profile = initialProfile, project = {}) {
     achievement: clean(item.achievement)
   })).filter(item => item.sourceId && item.role && item.company && item.dates && item.achievement)
     .sort((a, b) => relevance(b.achievement) - relevance(a.achievement));
-  const skills = [...new Set((profile.skills ?? []).map(clean).filter(Boolean))]
+  const skills = confirmedProfileSkills(profile)
     .sort((a, b) => relevance(b) - relevance(a));
   const projectBrief = buildProjectBrief(normalized, fit.missing);
   const projectStatus = ["planned", "in-progress", "completed"].includes(project.status) ? project.status : "planned";
@@ -561,7 +848,7 @@ export function buildPacket(job, profile = initialProfile, project = {}) {
       summary,
       skills,
       experience,
-      education: (profile.education ?? []).map(item => ({ sourceId: clean(item.id), credential: clean(item.credential), school: clean(item.school), year: clean(item.year) }))
+      education: (profile.education ?? []).filter(confirmed).map(item => ({ sourceId: clean(item.id), credential: clean(item.credential), school: clean(item.school), year: clean(item.year) }))
         .filter(item => item.sourceId && item.credential && item.school)
     },
     evidenceNotes: evidence.map(fact => ({
@@ -574,7 +861,7 @@ export function buildPacket(job, profile = initialProfile, project = {}) {
     portfolioSprint: projectBrief,
     coverNote,
     outreach,
-    truthNotice: "Resume achievements are copied from saved work history; evidence notes are copied from saved source facts. Planned work is not experience until completed."
+    truthNotice: "Resume achievements and evidence notes are copied from confirmed profile sources. Planned work is not experience until completed."
   };
 }
 
@@ -669,22 +956,27 @@ export function validatePacket(packet, profile) {
   if (!packet || !Array.isArray(packet.evidenceNotes) || !packet.resume) throw new Error("Generate a packet before approval.");
   canonicalizeUrl(packet.sourceUrl);
   if (!clean(packet.sourceFingerprint)) throw new Error("Refresh the listing before approval.");
-  const facts = new Map((profile?.facts ?? []).map(fact => [fact.id, fact]));
+  const facts = new Map(profileEvidence(profile).map(fact => [fact.id, fact]));
   for (const note of packet.evidenceNotes) {
     const fact = facts.get(note.sourceId);
     if (!fact || note.text !== clean(fact.text)) throw new Error("An evidence note is no longer supported by its source fact.");
   }
-  if (!packet.evidenceNotes.length) throw new Error("Add verified facts before approval.");
+  if (!packet.evidenceNotes.length) throw new Error("Add verified profile evidence before approval.");
   if (!clean(packet.resume.name) || (!clean(packet.resume.email) && !clean(packet.resume.phone))) throw new Error("Add your name and at least one contact method before approval.");
-  const experience = new Map((profile?.experience ?? []).map(item => [item.id, item]));
+  const experience = new Map((profile?.experience ?? []).filter(confirmed).map(item => [item.id, item]));
   if (!packet.resume.experience?.length) throw new Error("Add at least one verified work-history achievement before approval.");
   for (const item of packet.resume.experience) {
     const source = experience.get(item.sourceId);
     if (!source || ["role", "company", "dates", "achievement"].some(key => clean(source[key]) !== item[key])) throw new Error("A resume achievement no longer matches its work-history source.");
   }
   if (packet.resume.name !== clean(profile?.name) || packet.resume.email !== clean(profile?.email) || packet.resume.phone !== clean(profile?.phone) || packet.resume.location !== clean(profile?.location) || packet.resume.headline !== (clean(profile?.headline) || packet.title)) throw new Error("Resume contact details changed. Rebuild the packet.");
-  const savedSkills = new Set((profile?.skills ?? []).map(clean));
+  const savedSkills = new Set(confirmedProfileSkills(profile));
   if (packet.resume.skills.some(skill => !savedSkills.has(skill))) throw new Error("A resume skill is not in the saved profile.");
+  const education = new Map((profile?.education ?? []).filter(confirmed).map(item => [item.id, item]));
+  for (const item of packet.resume.education ?? []) {
+    const source = education.get(item.sourceId);
+    if (!source || ["credential", "school", "year"].some(key => clean(source[key]) !== item[key])) throw new Error("A resume education item no longer matches its confirmed source.");
+  }
   if (!packet.projectBrief || packet.projectBrief.status !== "planned" || packet.projectBrief.target !== `${packet.title} / ${packet.company}` || packet.projectBrief.disclaimer !== "Planned self-initiated work. Not client work and not completed evidence.") throw new Error("Project brief changed. Rebuild the packet.");
   if (!packet.projectProof || !["planned", "in-progress", "completed"].includes(packet.projectProof.status) || packet.projectProof.sourceFingerprint !== packet.sourceFingerprint) throw new Error("Project proof changed. Rebuild the packet.");
   const completedDeliverables = new Set(packet.projectProof.completedDeliverables ?? []);
@@ -697,6 +989,44 @@ export function validatePacket(packet, profile) {
   if (packet.summary !== narrative.summary || packet.resume.summary !== narrative.summary || packet.coverNote !== narrative.coverNote) throw new Error("Packet narrative changed. Rebuild it from saved evidence.");
   if (JSON.stringify(packet.outreach) !== JSON.stringify(narrative.outreach)) throw new Error("Outreach narrative changed. Rebuild it from saved evidence.");
   return true;
+}
+
+function unsupportedPacketEvidence(packet, profile) {
+  if (!packet?.resume || !Array.isArray(packet.evidenceNotes)) return null;
+  const evidence = new Map(profileEvidence(profile).map(item => [item.id, item]));
+  for (const note of packet.evidenceNotes) {
+    const source = evidence.get(note.sourceId);
+    if (!source || clean(source.text) !== clean(note.text)) return "Saved evidence is no longer backed by an explicit confirmation.";
+  }
+  const experience = new Map((profile?.experience ?? []).filter(confirmed).map(item => [item.id, item]));
+  for (const item of packet.resume.experience ?? []) {
+    const source = experience.get(item.sourceId);
+    if (!source || ["role", "company", "dates", "achievement"].some(key => clean(source[key]) !== clean(item[key]))) return "Saved work history is no longer backed by an explicit confirmation.";
+  }
+  const skills = new Set(confirmedProfileSkills(profile));
+  if ((packet.resume.skills ?? []).some(skill => !skills.has(clean(skill)))) return "Saved skills are no longer backed by explicit confirmations.";
+  const education = new Map((profile?.education ?? []).filter(confirmed).map(item => [item.id, item]));
+  for (const item of packet.resume.education ?? []) {
+    const source = education.get(item.sourceId);
+    if (!source || ["credential", "school", "year"].some(key => clean(source[key]) !== clean(item[key]))) return "Saved education is no longer backed by an explicit confirmation.";
+  }
+  return null;
+}
+
+export function quarantineUnsafePackets(applications = {}, profile = initialProfile) {
+  return Object.fromEntries(Object.entries(applications).map(([jobId, application]) => {
+    const problem = unsupportedPacketEvidence(application?.packet, profile);
+    if (!problem) return [jobId, application];
+    const fingerprint = packetFingerprint(application.packet);
+    const archives = Array.isArray(application.quarantinedPackets) ? [...application.quarantinedPackets] : [];
+    if (!archives.some(entry => entry?.fingerprint === fingerprint)) archives.push({ fingerprint, reason: problem, packet: application.packet });
+    return [jobId, {
+      ...application,
+      packet: null,
+      packetQuarantine: { reason: problem, fingerprint, profileVersion: PROFILE_VERSION },
+      quarantinedPackets: archives
+    }];
+  }));
 }
 
 export function nextProofDeliverable(application = {}) {
@@ -718,11 +1048,12 @@ export function applicationMomentum(job, application = {}, profile = initialProf
   const project = application.project ?? {};
   const nextDeliverable = nextProofDeliverable(application);
   const attention = applicationAttention(job, application, profile, now);
-  const priority = attention.reasons.find(reason => reason.code === "reply" || reason.code === "follow-up");
-  const sourceNeedsReview = attention.reasons.some(reason => reason.code === "source-unverified");
+  const priority = attention.reasons.find(reason => ["reply", "interview", "follow-up"].includes(reason.code));
+  const sourceNeedsReview = attention.reasons.some(reason => ["source-unverified", "source-stale"].includes(reason.code));
   const outreachNeedsRefresh = attention.reasons.some(reason => reason.code === "outreach-stale");
   let next;
   if (priority?.code === "reply") next = { code: "reply", step: "outreach", title: "Handle the reply", detail: "Capture the response and decide the next human action." };
+  else if (priority?.code === "interview") next = { code: "interview", step: "interview", title: "Prepare five evidence-backed answers", detail: "An interview is scheduled and the preparation receipt is still missing." };
   else if (priority?.code === "follow-up") next = { code: "follow-up", step: "outreach", title: "Send the follow-up", detail: "The planned follow-up date has arrived." };
   else if (status === "submitted") next = { code: "monitor", step: "submitted", title: "Monitor the conversation", detail: "Keep replies and next steps attached to this role." };
   else if (job.listed === false) next = { code: "verify-source", step: "role", title: "Verify the source", detail: "The official listing is closed; do not invest more work until it reopens." };
@@ -740,13 +1071,14 @@ export function applicationMomentum(job, application = {}, profile = initialProf
       detail: `Next proof task · Step ${nextDeliverable.position} of ${nextDeliverable.total} · ${nextDeliverable.remaining} remaining.`
     };
     if (!next && project.status === "in-progress") next = { code: "finish-project", step: "proof", title: "Publish the artifact", detail: "The checklist is complete. Attach the real HTTPS artifact." };
-    if (!next && project.status === "completed" && (!application.outreach?.sentAt || outreachNeedsRefresh)) next = {
+    if (!next && project.status === "completed" && (!(application.outreach?.draftedAt || application.outreach?.sentAt) || outreachNeedsRefresh)) next = {
       code: "record-outreach",
       step: "outreach",
       title: outreachNeedsRefresh ? "Refresh the conversation" : "Start the conversation",
       detail: outreachNeedsRefresh ? "The proof changed after outreach was saved. Review the new proof-first message." : "Use the tailored note and portable portfolio, then record the follow-up date."
     };
     if (!next && status === "drafted") next = { code: "approve", step: "packet", title: "Approve the exact packet", detail: "Freeze the source-backed version you intend to use." };
+    if (!next && status === "approved" && application.applicationOpenedAt) next = { code: "record-receipt", step: "submitted", title: "Record the submission receipt", detail: "The official form was opened, but the application is not submitted until confirmation is recorded." };
     if (!next && status === "approved") next = { code: "open-application", step: "submitted", title: "Apply on the official source", detail: "The packet is approved; external submission remains yours." };
   }
   next ??= { code: "review", step: "role", title: "Review this target", detail: "Confirm the source and choose the next move." };
@@ -754,7 +1086,7 @@ export function applicationMomentum(job, application = {}, profile = initialProf
     role: status !== "discovered",
     packet: Boolean(application.packet),
     proof: project.status === "completed" && Boolean(project.artifactUrl),
-    outreach: Boolean(application.outreach?.sentAt),
+    outreach: Boolean(application.outreach?.draftedAt || application.outreach?.sentAt),
     submitted: status === "submitted"
   };
   return {
@@ -763,7 +1095,7 @@ export function applicationMomentum(job, application = {}, profile = initialProf
       ["role", "Target saved"],
       ["packet", "Packet built"],
       ["proof", "Proof shipped"],
-      ["outreach", "Conversation started"],
+      ["outreach", "Outreach prepared"],
       ["submitted", "Application recorded"]
     ].map(([id, label]) => ({ id, label, state: complete[id] ? "complete" : id === next.step ? "current" : "upcoming" }))
   };
@@ -790,10 +1122,11 @@ export function applicationAttention(job, application, profile, now = new Date()
   const add = (code, message) => reasons.push({ code, message });
   if (job.listed === false && application.status !== "submitted") add("listing-closed", "Official listing closed.");
   if (job.listed === null && application.status !== "discovered" && application.status !== "submitted") add("source-unverified", "Confirm this imported listing.");
+  if (listingFreshness(job, now) === "stale" && application.status !== "submitted") add("source-stale", "Official source check is more than seven days old.");
   if (application.packet && application.packet.sourceFingerprint !== job.sourceFingerprint) add("source-changed", "Official listing changed; rebuild the packet.");
   if (application.project?.sourceFingerprint && application.project.sourceFingerprint !== job.sourceFingerprint) add("project-stale", "The project plan predates a listing change.");
   if (application.packet && application.outreach?.packetFingerprint && application.outreach.packetFingerprint !== packetFingerprint(application.packet)) add("outreach-stale", "Outreach predates the current packet.");
-  if (application.status === "drafted") {
+  if (["drafted", "approved"].includes(application.status)) {
     try { validatePacket(application.packet, profile); }
     catch (problem) { add("packet-blocked", problem.message); }
   }
@@ -804,13 +1137,16 @@ export function applicationAttention(job, application, profile, now = new Date()
     add("project-active", remaining ? `${remaining} proof deliverable${remaining === 1 ? "" : "s"} remain.` : "Attach the completed artifact.");
   }
   if (application.outreach?.replyReceivedAt && !application.outreach.replyHandledAt) add("reply", "A reply needs your response.");
-  else if (application.outreach?.followUpAt && !application.outreach?.replyReceivedAt && new Date(`${application.outreach.followUpAt}T23:59:59`) <= now) add("follow-up", "Outreach follow-up is due.");
+  else if (application.interview?.scheduledAt && !application.interview?.preparedAt) add("interview", "A scheduled interview needs evidence-backed preparation.");
+  else if (application.outreach?.sentAt && (application.outreach.gmailMessageId || application.outreach.manualReceipt) && application.outreach.followUpAt && !application.outreach.replyReceivedAt && new Date(`${application.outreach.followUpAt}T23:59:59`) <= now) add("follow-up", "Outreach follow-up is due.");
   return { needed: reasons.length > 0, reasons };
 }
 
 export const commandRegistry = Object.freeze([
   { id: "reply", aliases: ["handle reply", "reply to recruiter"] },
+  { id: "interview", aliases: ["prepare interview", "interview prep"] },
   { id: "follow-up", aliases: ["show follow ups", "send follow up", "follow up"] },
+  { id: "monitor", aliases: ["monitor application", "track application", "update conversation"] },
   { id: "profile", aliases: ["fix approval", "resolve approval", "complete truth source"] },
   { id: "verify-source", aliases: ["verify source", "check listing", "review listing"] },
   { id: "start-project", aliases: ["start proof", "start project"] },
@@ -819,6 +1155,7 @@ export const commandRegistry = Object.freeze([
   { id: "record-outreach", aliases: ["prepare outreach", "start conversation", "draft outreach"] },
   { id: "approve", aliases: ["approve packet", "review packet"] },
   { id: "open-application", aliases: ["open application", "apply now"] },
+  { id: "record-receipt", aliases: ["record submission", "record receipt", "application receipt"] },
   { id: "draft", aliases: ["build packet", "create packet", "prepare application"] },
   { id: "shortlist", aliases: ["save target", "shortlist role", "prepare best role", "prepare the best remote role"] },
   { id: "refresh-feeds", aliases: ["refresh jobs", "refresh feeds", "find jobs"] },
@@ -874,8 +1211,8 @@ export function deriveSystemBrief(state = {}, jobs = [], profile, now = new Date
     };
   });
   const ranked = [...records].sort((left, right) => {
-    const a = rankJob(left.job, currentProfile);
-    const b = rankJob(right.job, currentProfile);
+    const a = rankJob(left.job, currentProfile, current);
+    const b = rankJob(right.job, currentProfile, current);
     for (let index = 0; index < a.length; index += 1) if (a[index] !== b[index]) return b[index] - a[index];
     return left.job.id.localeCompare(right.job.id);
   });
@@ -896,37 +1233,44 @@ export function deriveSystemBrief(state = {}, jobs = [], profile, now = new Date
           : null : null;
   const hasReason = (record, ...codes) => record.attention.reasons.some(reason => codes.includes(reason.code));
   const first = predicate => ranked.find(predicate);
+  const urgentRecord = first(record => hasReason(record, "reply")) ?? first(record => hasReason(record, "interview")) ?? first(record => hasReason(record, "follow-up"));
+  const readiness = profileReadiness(currentProfile);
   const selected = eventRecord ??
-    first(record => hasReason(record, "reply")) ??
-    first(record => hasReason(record, "follow-up")) ??
+    urgentRecord ??
     first(record => record.application.status === "drafted" && hasReason(record, "packet-blocked")) ??
-    first(record => hasReason(record, "listing-closed", "source-changed", "project-stale", "source-unverified")) ??
     first(record => record.application.packet && ["planned", "in-progress"].includes(record.application.project?.status ?? "planned")) ??
-    first(record => record.application.project?.status === "completed" && (!record.application.outreach?.sentAt || hasReason(record, "outreach-stale"))) ??
+    first(record => record.application.project?.status === "completed" && (!(record.application.outreach?.draftedAt || record.application.outreach?.sentAt) || hasReason(record, "outreach-stale"))) ??
     first(record => record.application.status === "drafted") ??
     first(record => record.application.status === "approved") ??
     first(record => record.application.status === "shortlisted" && !record.application.packet) ??
+    first(record => record.application.status === "submitted") ??
+    first(record => hasReason(record, "listing-closed", "source-changed", "project-stale", "source-unverified", "source-stale")) ??
     first(record => record.application.status === "discovered");
-  const next = eventNext ?? selected?.momentum.next ?? {
+  const profileNext = !readiness.workHistory
+    ? { code: "profile", step: "profile", title: "Add one real work-history achievement", detail: "A source-backed achievement is required before any packet can be approved." }
+    : !readiness.contact
+      ? { code: "profile", step: "profile", title: "Add a real contact method", detail: "Add an email or phone number that can appear on the first application." }
+      : { code: "profile", step: "profile", title: "Confirm one evidence fact", detail: "Review a saved or résumé-extracted claim before the agent uses it." };
+  const next = eventNext ?? urgentRecord?.momentum.next ?? (!readiness.ready ? profileNext : selected?.momentum.next) ?? {
     code: "refresh-feeds",
     step: "role",
     title: "Refresh opportunities",
     detail: "Check the connected feeds for a stronger current target."
   };
   const risk = next.code === "approve" ? "approval" : ["follow-up", "open-application"].includes(next.code) ? "external" : "internal";
-  const mode = next.code === "reply" ? "interview" : ["follow-up", "record-outreach", "approve", "open-application"].includes(next.code) ? "outreach" : ["start-project", "build-project", "finish-project"].includes(next.code) ? "proof" : "search";
+  const mode = ["reply", "interview"].includes(next.code) ? "interview" : ["follow-up", "monitor", "record-outreach", "approve", "open-application", "record-receipt"].includes(next.code) ? "outreach" : ["start-project", "build-project", "finish-project"].includes(next.code) ? "proof" : "search";
   return {
     generatedAt: current.toISOString(),
     mode,
     vitals: {
-      qualifiedTargets: records.filter(record => record.job.listed !== false && scoreJob(record.job, currentProfile).classification !== "stretch").length,
+      qualifiedTargets: records.filter(record => listingFreshness(record.job, current) === "live" && scoreJob(record.job, currentProfile).classification !== "stretch").length,
       activeProofCampaigns: records.filter(record => record.application.project?.status === "in-progress").length,
       replies: records.filter(record => hasReason(record, "reply")).length,
       actionsDue: records.filter(record => record.attention.needed).length + openEvents.filter(event => !event.jobId || !records.some(record => record.job.id === event.jobId && record.attention.needed)).length
     },
     priority: {
       id: next.code,
-      jobId: selected?.job.id ?? null,
+      jobId: next.code === "profile" ? null : selected?.job.id ?? null,
       title: next.title,
       reason: next.detail,
       risk,
@@ -934,6 +1278,240 @@ export function deriveSystemBrief(state = {}, jobs = [], profile, now = new Date
       requiresApproval: risk !== "internal"
     }
   };
+}
+
+function proofTool(deliverable = "") {
+  const text = lower(deliverable);
+  if (/sound|audio|score|music/.test(text)) return { name: "FL Studio", url: "https://www.image-line.com/fl-studio/" };
+  if (/shot|video|motion|film|cut|storyboard/.test(text)) return { name: "Higgsfield", url: "https://higgsfield.ai/" };
+  if (/figma|interface|web|landing|brand|type|design/.test(text)) return { name: "Figma", url: "https://www.figma.com/" };
+  return { name: "Build Value proof room", url: "" };
+}
+
+export function buildExecutionRun(state = {}, jobs = [], profile, now = new Date()) {
+  const currentProfile = profile ?? state.profile ?? initialProfile;
+  const brief = deriveSystemBrief(state, jobs, currentProfile, now);
+  const job = jobs.map(normalizeJob).find(item => item.id === brief.priority.jobId) ?? null;
+  const application = job ? state.applications?.[job.id] ?? { status: "discovered" } : {};
+  const nextDeliverable = nextProofDeliverable(application)?.title || application.packet?.projectBrief?.deliverables?.[0] || "the first proof deliverable";
+  const tool = proofTool(nextDeliverable);
+  const role = job ? `${job.title} at ${job.company}` : "current opportunity search";
+  const common = {
+    id: `${brief.priority.id}:${job?.id ?? "global"}`,
+    command: brief.priority,
+    code: brief.priority.id,
+    role: job?.title ?? "No role selected",
+    company: job?.company ?? "Build Value",
+    why: `${brief.priority.reason}${job ? ` This outranks lower-fit work because it is the next verified blocker for ${role}.` : ""}`,
+    timeboxMinutes: 20,
+    sourceMaterial: job ? ["Official job listing", "Confirmed profile evidence", "Current application record"] : ["Current profile", "Official employer feeds"],
+    workspace: { kind: "internal", target: job ? `#${job.id}` : "profileDialog", url: "" }
+  };
+  const runs = {
+    profile: {
+      outcome: "Create the minimum truthful profile required to approve one application packet.",
+      firstStep: "Paste résumé text for review or enter one real work-history achievement manually.",
+      tool: { name: "Build Value profile", url: "" },
+      timeboxMinutes: 12,
+      sourceMaterial: ["Your résumé text or real work history", "A current email or phone number", "Claims you can personally defend"],
+      definitionOfDone: "At least one contact method and one confirmed work-history achievement are saved with provenance.",
+      workingPrompt: "Review each extracted item. Correct it to match the source exactly, confirm only what you can defend, and reject everything uncertain.",
+      receipt: { type: "confirmed-profile-evidence", label: "Confirmed profile evidence", required: true },
+      workspace: { kind: "dialog", target: "profileDialog", url: "" }
+    },
+    "verify-source": {
+      outcome: `Verify that ${role} is still live and eligible before investing more work.`,
+      firstStep: "Open the official listing and check title, location, work authorization, seniority, and application availability.",
+      tool: { name: "Official job listing", url: job?.url ?? "" },
+      timeboxMinutes: 5,
+      definitionOfDone: "The official source is recorded as live or closed with a fresh timestamp; opening the page alone does not count.",
+      workingPrompt: "Confirm: live/closed, location, work authorization, required years, required credentials, portfolio requirements, and any non-buildable gate.",
+      receipt: { type: "source-verification", label: "Fresh official-source check", required: true },
+      workspace: { kind: "external", target: "official-source", url: job?.url ?? "" }
+    },
+    shortlist: {
+      outcome: `Move ${role} into the active pipeline with its current source attached.`,
+      firstStep: "Review the hard gates and save the role only if none makes the application dishonest or ineligible.",
+      tool: { name: "Build Value opportunity workspace", url: "" },
+      timeboxMinutes: 5,
+      definitionOfDone: "The role is shortlisted against a live source and the next action is recomputed.",
+      workingPrompt: "Before shortlisting, name every missing hard gate and label it buildable or non-buildable.",
+      receipt: { type: "shortlist-state", label: "Source-bound shortlist record", required: true }
+    },
+    draft: {
+      outcome: `Build a truthful, source-backed packet for ${role}.`,
+      firstStep: "Generate the packet, then compare every résumé line with its confirmed profile source.",
+      tool: { name: "Build Value packet workspace", url: "" },
+      timeboxMinutes: 20,
+      definitionOfDone: "The packet contains contact details, confirmed work history, evidence notes, proof plan, and no unsupported narrative.",
+      workingPrompt: "Remove any employer, title, date, metric, client, degree, tool, or result that is not present in confirmed profile evidence.",
+      receipt: { type: "packet-fingerprint", label: "Current packet fingerprint", required: true }
+    },
+    "start-project": {
+      outcome: `Begin the role-specific proof campaign for ${role}.`,
+      firstStep: `Open ${tool.name} and create the working file for “${nextDeliverable}”.`,
+      tool,
+      timeboxMinutes: 25,
+      definitionOfDone: "A real working file exists and the first proof deliverable is in progress; a generated prompt or elapsed timer is not completion.",
+      workingPrompt: application.packet?.projectBrief?.thesis || `Create ${nextDeliverable} specifically for ${role}, clearly labeled self-initiated work.`,
+      receipt: { type: "proof-progress", label: "Saved proof working file", required: true }
+    },
+    "build-project": {
+      outcome: `Complete “${nextDeliverable}” for ${role}.`,
+      firstStep: `Open ${tool.name} and make the first visible or audible 15-second section.`,
+      tool,
+      timeboxMinutes: 35,
+      definitionOfDone: `“${nextDeliverable}” exists as a reviewable deliverable and is checked off by George.`,
+      workingPrompt: `${application.packet?.projectBrief?.valueHypothesis || "Make the role requirement visible through one focused creative decision."}\n\nDeliverable: ${nextDeliverable}\nLabel: Self-initiated proof, not client work.`,
+      receipt: { type: "proof-deliverable", label: "Completed proof deliverable", required: true }
+    },
+    "finish-project": {
+      outcome: `Publish the completed self-initiated proof for ${role}.`,
+      firstStep: "Publish the real artifact to an HTTPS URL and verify it in a private browser window.",
+      tool: { name: "Your portfolio host", url: "" },
+      timeboxMinutes: 15,
+      definitionOfDone: "Every deliverable is complete and a valid, publicly reachable HTTPS artifact is recorded.",
+      workingPrompt: "Verify the artifact title, role relevance, self-initiated disclaimer, mobile layout, and public HTTPS access.",
+      receipt: { type: "https-artifact", label: "Verified HTTPS artifact", required: true }
+    },
+    "record-outreach": {
+      outcome: `Prepare one exact, proof-linked outreach payload for ${role}.`,
+      firstStep: "Review the exact recipient, subject, body, included link, and follow-up date.",
+      tool: { name: "Build Value outreach review", url: "" },
+      timeboxMinutes: 12,
+      definitionOfDone: "The exact payload is saved; sending requires separate approval and a provider receipt.",
+      workingPrompt: application.packet?.outreach?.recruiter || "Use only confirmed evidence and the verified proof link.",
+      receipt: { type: "outreach-payload-hash", label: "Prepared outreach payload fingerprint", required: true }
+    },
+    approve: {
+      outcome: `Approve the exact packet intended for ${role}.`,
+      firstStep: "Read the résumé, cover note, proof link, and outreach copy against their sources.",
+      tool: { name: "Build Value packet review", url: "" },
+      timeboxMinutes: 15,
+      definitionOfDone: "The unchanged packet fingerprint is explicitly approved by George.",
+      workingPrompt: "Reject approval if any sentence cannot be traced to confirmed profile evidence or clearly labeled self-initiated proof.",
+      receipt: { type: "packet-approval", label: "Exact packet approval fingerprint", required: true }
+    },
+    "open-application": {
+      outcome: `Complete the official application handoff for ${role}.`,
+      firstStep: "Open the official application with the approved packet and truthful field answers ready.",
+      tool: { name: "Official application", url: job?.url ?? "" },
+      timeboxMinutes: 30,
+      definitionOfDone: "George submits manually and records an application confirmation; opening the form alone does not count.",
+      workingPrompt: "Do not automate CAPTCHAs, attestations, legal declarations, signatures, or final submission. Record the confirmation only after the site accepts it.",
+      receipt: { type: "application-confirmation", label: "Official submission confirmation", required: true },
+      workspace: { kind: "external", target: "official-application", url: job?.url ?? "" }
+    },
+    "record-receipt": {
+      outcome: `Attach the official submission confirmation for ${role}.`,
+      firstStep: "Copy the application ID or confirmation-email detail from the completed official submission.",
+      tool: { name: "Build Value receipt record", url: "" },
+      timeboxMinutes: 4,
+      definitionOfDone: "A submission date and specific application confirmation are saved; opening the form alone never counts.",
+      workingPrompt: "Record only evidence produced after the official application was accepted: application ID, confirmation-email detail, or an exact confirmation note.",
+      receipt: { type: "application-confirmation", label: "Official submission confirmation", required: true }
+    },
+    "follow-up": {
+      outcome: `Review and send the due follow-up for ${role}.`,
+      firstStep: "Re-read the exact thread and confirm that no reply has already arrived.",
+      tool: { name: "Build Value conversation record", url: "" },
+      timeboxMinutes: 10,
+      definitionOfDone: "A provider message ID or a truthful manual sent record is attached with the next follow-up state.",
+      workingPrompt: application.packet?.outreach?.followUp || "Follow up briefly using the saved proof and no new unsupported claims.",
+      receipt: { type: "follow-up-receipt", label: "Follow-up sent receipt", required: true }
+    },
+    monitor: {
+      outcome: `Keep the submitted application for ${role} attached to its next real event.`,
+      firstStep: "Confirm the follow-up date, then record only a real reply, interview, rejection, offer, or listing closure.",
+      tool: { name: "Build Value conversation record", url: "" },
+      timeboxMinutes: 5,
+      definitionOfDone: "The follow-up date is current and any new event has evidence; no reply or outcome is inferred from silence.",
+      workingPrompt: "Check the saved thread and official application status. Record only what is visible, keep silence as pending, and choose one next human action.",
+      receipt: { type: "monitoring-record", label: "Current follow-up or outcome record", required: true }
+    },
+    reply: {
+      outcome: `Handle the recruiter reply for ${role}.`,
+      firstStep: "Read the reply, record the requested next step, and choose the next human action.",
+      tool: { name: "Build Value conversation record", url: "" },
+      timeboxMinutes: 15,
+      definitionOfDone: "The reply evidence, response decision, and next date are recorded; an interview is tracked only when explicitly scheduled.",
+      workingPrompt: "Summarize what the recruiter asked, what evidence answers it, and the single next response George should approve.",
+      receipt: { type: "handled-reply", label: "Handled reply record", required: true }
+    },
+    interview: {
+      outcome: `Prepare for the scheduled interview for ${role}.`,
+      firstStep: "Write the first of five answers using one confirmed claim and one concrete proof artifact.",
+      tool: { name: "Build Value interview record", url: "" },
+      timeboxMinutes: 30,
+      definitionOfDone: "Five answers are traceable to confirmed evidence, the interview time is recorded, and preparation is explicitly checked complete.",
+      workingPrompt: "Prepare five concise answers: why this role, strongest relevant achievement, a difficult creative decision, how you use AI truthfully, and the first outcome you would pursue. Cite only confirmed profile evidence and self-initiated proof.",
+      receipt: { type: "interview-preparation", label: "Five-answer interview preparation record", required: true }
+    },
+    "refresh-feeds": {
+      outcome: "Find a current, eligible role with a realistic evidence path.",
+      firstStep: "Refresh official employer feeds and inspect only live roles with no non-buildable blocker.",
+      tool: { name: "Build Value official feeds", url: "" },
+      timeboxMinutes: 8,
+      definitionOfDone: "At least one fresh actionable role is ranked, or the system honestly reports that none qualify.",
+      workingPrompt: "Exclude closed, stale, location-ineligible, credential-gated, and materially over-senior roles before comparing creative fit.",
+      receipt: { type: "feed-check", label: "Fresh provider check", required: true }
+    }
+  };
+  return { ...common, ...(runs[brief.priority.id] ?? runs.refreshFeeds ?? runs["refresh-feeds"]) };
+}
+
+export function deriveWorkflowStage(application = {}) {
+  if (application.outcome?.status) return "outcome-recorded";
+  if (application.interview?.scheduledAt || application.interview?.completedAt) return "interview-tracked";
+  if (application.outreach?.replyHandledAt) return "reply-handled";
+  if (application.outreach?.replyReceivedAt) return "reply-received";
+  if (application.status === "submitted" && application.outreach?.followUpAt) return "follow-up-monitored";
+  if (application.status === "submitted" && application.receipt?.reference) return "submission-receipt-recorded";
+  if (application.applicationOpenedAt) return "official-application-opened";
+  if (application.status === "approved") return "packet-approved";
+  if (application.outreach?.contactEmail || application.outreach?.draftedAt) return "outreach-prepared";
+  if (application.project?.status === "completed" && application.project?.artifactUrl) return "proof-completed";
+  if (application.project?.status === "in-progress") return "proof-in-progress";
+  if (application.packet) return "packet-built";
+  return application.status === "shortlisted" ? "shortlisted" : "discovered";
+}
+
+export function outcomeMetrics(state = {}, jobs = [], now = new Date()) {
+  const applications = Object.values(state.applications ?? {});
+  const current = now instanceof Date ? now : new Date(now);
+  const weekStart = new Date(current);
+  weekStart.setHours(0, 0, 0, 0);
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+  const currentDayEnd = new Date(current);
+  currentDayEnd.setHours(23, 59, 59, 999);
+  const submitted = applications.filter(application => application.status === "submitted" && application.receipt?.reference);
+  const applicationsThisWeek = submitted.filter(application => {
+    const timestamp = Date.parse(`${application.receipt.date}T12:00:00`);
+    return Number.isFinite(timestamp) && timestamp >= weekStart.getTime() && timestamp <= currentDayEnd.getTime();
+  }).length;
+  const overdueActions = applications.filter(application => application.outreach?.sentAt
+    && (application.outreach?.gmailMessageId || application.outreach?.manualReceipt)
+    && application.outreach?.followUpAt
+    && !application.outreach?.replyReceivedAt
+    && new Date(`${application.outreach.followUpAt}T23:59:59`) <= current).length;
+  const replies = submitted.filter(application => application.outreach?.replyReceivedAt).length;
+  const interviews = applications.filter(application => application.interview?.scheduledAt || application.interview?.completedAt).length;
+  const offers = applications.filter(application => application.outcome?.status === "offer").length;
+  const responseRate = submitted.length >= 5 ? Math.round(replies / submitted.length * 100) : "Not enough data";
+  const resolved = applications.filter(application => application.outcome?.status);
+  let strongestCategory = "Not enough data";
+  if (resolved.length >= 5) {
+    const jobById = new Map(jobs.map(job => [job.id, job]));
+    const counts = new Map();
+    for (const [jobId, application] of Object.entries(state.applications ?? {})) {
+      if (!application.outreach?.replyReceivedAt && !application.interview?.scheduledAt && application.outcome?.status !== "offer") continue;
+      const job = jobById.get(jobId);
+      const category = clean(job?.board || job?.company || "Manual import");
+      counts.set(category, (counts.get(category) ?? 0) + 1);
+    }
+    strongestCategory = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? "Not enough data";
+  }
+  return { applicationsThisWeek, overdueActions, responseRate, interviews, offers, strongestCategory };
 }
 
 export function transitionApplication(application, nextStatus, fingerprint, profile, sourceFingerprint) {
@@ -959,9 +1537,11 @@ export function transitionApplication(application, nextStatus, fingerprint, prof
 
 export function createInitialState(profile = initialProfile) {
   return {
-    profile: structuredClone(profile),
+    stateVersion: 2,
+    profile: hydrateProfile(profile),
     customJobs: [],
     feedJobs: [],
+    sourceChecks: {},
     applications: Object.fromEntries(seedJobs.map(job => [job.id, { status: "discovered", approvedFingerprint: null }])),
     selectedId: seedJobs[0].id,
     lastSync: null

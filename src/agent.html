@@ -11,7 +11,7 @@
     <link rel="manifest" href="manifest.webmanifest">
     <title>Command Center - Build Value</title>
     <link rel="stylesheet" href="agent-styles.css?v=20260801-16">
-    <link rel="modulepreload" href="job-agent.js?v=20260801-16">
+    <link rel="modulepreload" href="job-agent.js?v=20260810-18">
   </head>
   <body class="agentPage">
     <a class="skipLink" href="#workspace">Skip to workspace</a>
@@ -50,14 +50,25 @@
             <div class="alphaMeta"><span id="prioritySignal">Search priority</span><span id="priorityCompany">ElevenLabs / Discovered</span></div>
             <h2 id="priorityTitle">Save this target</h2>
             <p id="priorityReason">Shortlist it to unlock a source-bound packet and proof plan.</p>
-            <details class="priorityWhy">
-              <summary>Why this?</summary>
-              <p id="priorityWhy">Selected after checking replies, deadlines, source changes, proof progress, packet readiness, and source-backed fit.</p>
-            </details>
+            <dl class="runEssentials" aria-label="Immediate work order">
+              <div><dt>First physical step</dt><dd id="runFirstStep">Review the current source.</dd></div>
+              <div><dt>Tool</dt><dd id="runTool">Build Value</dd></div>
+              <div><dt>Timebox</dt><dd id="runTimebox">20 minutes</dd></div>
+            </dl>
             <div class="alphaActions">
               <button type="button" class="actNow" id="actNow"><span>Save target</span><span aria-hidden="true">↗</span></button>
               <button type="button" class="commandKey" id="openCommand" aria-haspopup="dialog"><span>Commands</span><kbd>Ctrl K</kbd></button>
             </div>
+            <details class="priorityWhy executionRunDetails">
+              <summary>View complete work order</summary>
+              <div class="executionRunBody">
+                <section><h3>Why this outranks other work</h3><p id="priorityWhy">Selected after checking replies, deadlines, source changes, proof progress, packet readiness, and source-backed fit.</p></section>
+                <section><h3>Required source material</h3><ul id="runSources"></ul></section>
+                <section><h3>Definition of done</h3><p id="runDone"></p></section>
+                <section><h3>Required receipt</h3><p id="runReceipt"></p></section>
+                <section class="runPromptSection"><h3>Working prompt or checklist</h3><pre id="runPrompt"></pre><button type="button" class="quietButton" id="copyRunPrompt">Copy working prompt</button><a class="quietButton buttonLink" id="runToolLink" target="_blank" rel="noopener noreferrer" hidden>Open recommended tool</a></section>
+              </div>
+            </details>
             <div class="commandReceipt" id="commandReceipt" role="status" aria-live="polite">System ready. External actions still require your approval.</div>
           </article>
 
@@ -70,10 +81,10 @@
         </div>
 
         <dl class="systemVitals" aria-label="Live career signals">
-          <div><dt>Qualified targets</dt><dd id="qualifiedCount">3</dd></div>
-          <div><dt>Active proof</dt><dd id="proofCount">0</dd></div>
-          <div><dt>Replies</dt><dd id="replyCount">0</dd></div>
-          <div><dt>Actions due</dt><dd id="dueCount">0</dd></div>
+          <div><dt>Applications this week</dt><dd id="qualifiedCount">0</dd></div>
+          <div><dt>Overdue actions</dt><dd id="proofCount">0</dd></div>
+          <div><dt>Interviews</dt><dd id="replyCount">0</dd></div>
+          <div><dt>Offers</dt><dd id="dueCount">0</dd></div>
         </dl>
 
         <form class="commandDock" id="commandForm" role="search">
@@ -88,7 +99,7 @@
       <details class="operationsPanel" id="operationsPanel">
         <summary><span><strong>Opportunity map</strong><small>Roles, proof rooms, packets, and application history</small></span><span aria-hidden="true">Open workspace</span></summary>
         <div class="operationsToolbar">
-          <div><strong id="resultSummary">Live role workspace</strong><span class="syncStatus" id="syncStatus" role="status">Verified snapshot loaded</span></div>
+          <div><strong id="resultSummary">Live role workspace</strong><span class="syncStatus" id="syncStatus" role="status">Verified snapshot loaded</span><span id="responseInsight">Response rate: Not enough data</span></div>
           <div class="commandActions">
             <button type="button" class="quietButton" id="enableAlerts">Enable alerts</button>
             <button type="button" class="quietButton" id="exportState">Export backup</button>
@@ -184,6 +195,15 @@
     <dialog id="profileDialog" class="agentDialog">
       <form method="dialog" id="profileForm">
         <header><div><p>Truth source</p><h2>Profile facts</h2></div><button type="button" class="dialogClose" data-close aria-label="Close profile facts">Close</button></header>
+        <section class="resumeImport" aria-labelledby="resumeImportTitle">
+          <h3 id="resumeImportTitle">Evidence review</h3>
+          <p>Review migrated profile claims or paste résumé text. Nothing becomes verified until you confirm it.</p>
+          <label for="resumePaste">Résumé text</label>
+          <textarea id="resumePaste" rows="7" placeholder="Paste résumé text, or use Role | Company | Dates | Achievement for precise work-history extraction."></textarea>
+          <button type="button" class="quietButton" id="extractResume">Extract review candidates</button>
+          <p class="formMessage" id="resumeMessage" role="alert"></p>
+          <div class="resumeReview" id="resumeReview" aria-live="polite"></div>
+        </section>
         <label for="profileName">Name</label>
         <input id="profileName" name="name" autocomplete="name" required>
         <div class="dialogGrid">
@@ -203,9 +223,9 @@
         <p class="fieldHelp" id="experienceHelp">Use exactly: Role | Company | Dates | Achievement. At least one real work-history achievement is required before approval.</p>
         <label for="profileEducation">Education, one item per line</label>
         <textarea id="profileEducation" name="education" rows="3" placeholder="Credential | School | Year"></textarea>
-        <label for="profileFacts">Verified facts, one per line</label>
-        <textarea id="profileFacts" name="facts" rows="8" required aria-describedby="factsHelp"></textarea>
-        <p class="fieldHelp" id="factsHelp">Paste defensible achievements with tools, dates, and impact where known. Editing facts clears approval. Data stays in this browser.</p>
+        <label for="profileFacts">Profile claims, one per line</label>
+        <textarea id="profileFacts" name="facts" rows="8" aria-describedby="factsHelp"></textarea>
+        <p class="fieldHelp" id="factsHelp">Only explicitly confirmed claims can become packet evidence. Editing confirmed facts clears approval. Data stays in this browser.</p>
         <p class="formMessage" id="profileMessage" role="alert"></p>
         <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Save facts</button></footer>
       </form>
@@ -263,23 +283,44 @@
           <label for="outreachName">Contact name<input id="outreachName" name="contactName" autocomplete="name" placeholder="Optional"></label>
           <label for="outreachEmail">Contact email<input id="outreachEmail" name="contactEmail" type="email" autocomplete="email" required></label>
         </div>
+        <section class="outreachPayloadPreview" aria-labelledby="outreachPayloadTitle">
+          <div><p>Exact prepared payload</p><h3 id="outreachPayloadTitle">Review before any send</h3></div>
+          <label for="outreachSubject">Subject</label>
+          <input id="outreachSubject" name="preparedSubject" readonly>
+          <label for="outreachBody">Body</label>
+          <textarea id="outreachBody" name="preparedBody" rows="7" readonly></textarea>
+          <label for="outreachLink">Included proof link</label>
+          <input id="outreachLink" name="preparedLink" readonly>
+          <p>Prepared payload fingerprint <output id="outreachPayloadFingerprint">Not saved</output></p>
+        </section>
         <div class="dialogGrid">
-          <label for="outreachSent">Sent date<input id="outreachSent" name="sentAt" type="date" required></label>
-          <label for="outreachFollowUp">Follow-up date<input id="outreachFollowUp" name="followUpAt" type="date" required></label>
+          <label for="outreachSent">Sent date, if actually sent<input id="outreachSent" name="sentAt" type="date"></label>
+          <label for="outreachFollowUp">Follow-up date<input id="outreachFollowUp" name="followUpAt" type="date"></label>
         </div>
+        <label for="outreachReceipt">Provider receipt or manual sent evidence</label>
+        <input id="outreachReceipt" name="manualReceipt" placeholder="Gmail message ID or exact note from the sent thread">
         <div class="dialogGrid">
           <label for="outreachReplyDate">Reply received<input id="outreachReplyDate" name="replyReceivedAt" type="date"></label>
           <label class="checkLabel" for="outreachHandled"><input id="outreachHandled" name="replyHandled" type="checkbox"> Reply handled</label>
         </div>
         <label for="outreachReplyNote">Reply or next-step note</label>
         <textarea id="outreachReplyNote" name="replyNote" rows="4" placeholder="Interview request, question, pass, or next action"></textarea>
-        <p class="fieldHelp">This records your state only. The website does not read or send Gmail.</p>
+        <div class="dialogGrid">
+          <label for="interviewScheduledAt">Interview scheduled<input id="interviewScheduledAt" name="interviewScheduledAt" type="datetime-local"></label>
+          <label for="outcomeStatus">Outcome<select id="outcomeStatus" name="outcomeStatus"><option value="">No final outcome</option><option value="rejection">Rejection</option><option value="offer">Offer</option><option value="abandoned">Abandoned</option><option value="listing-closed">Listing closed</option></select></label>
+        </div>
+        <label for="interviewNote">Interview evidence or preparation note</label>
+        <textarea id="interviewNote" name="interviewNote" rows="3" placeholder="Scheduled conversation, participants, confirmation, or five evidence-backed answers"></textarea>
+        <label for="interviewAnswers">Five evidence-backed answers, one per line</label>
+        <textarea id="interviewAnswers" name="interviewAnswers" rows="7" placeholder="1. Why this role — confirmed evidence…&#10;2. Relevant achievement — confirmed evidence…&#10;3. Difficult creative decision — confirmed evidence…&#10;4. Truthful AI practice — confirmed evidence…&#10;5. First outcome — confirmed evidence…"></textarea>
+        <label class="checkLabel" for="interviewPrepared"><input id="interviewPrepared" name="interviewPrepared" type="checkbox"> Five evidence-backed answers prepared</label>
+        <p class="fieldHelp">Saving without a sent date prepares the payload only. A sent date requires a provider receipt or truthful manual evidence.</p>
         <p class="formMessage" id="outreachMessage" role="alert"></p>
         <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Save outreach</button></footer>
       </form>
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite" aria-hidden="true"></div>
-    <script src="command-loader.js?v=20260801-16" defer></script>
+    <script src="command-loader.js?v=20260810-18" defer></script>
   </body>
 </html>
