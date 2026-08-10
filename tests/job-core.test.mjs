@@ -24,6 +24,7 @@ import {
   PROFILE_VERSION,
   profileReadiness,
   proofTheme,
+  quarantineUnsafePackets,
   rankJob,
   resolveCommand,
   scoreJob,
@@ -297,6 +298,7 @@ test("keeps arbitrary legacy claims and history visible but unusable until expli
   assert.equal(packet.evidenceNotes.length, 0);
   assert.equal(packet.resume.experience.length, 0);
   assert.equal(packet.resume.skills.length, 0);
+  assert.equal(packet.resume.education.length, 0);
   assert.throws(() => transitionApplication({ status: "drafted", packet }, "approved", packetFingerprint(packet), migrated, packet.sourceFingerprint), /verified profile evidence|work-history/i);
   assert.ok(applicationAttention(job, { status: "approved", packet }, migrated).reasons.some(reason => reason.code === "packet-blocked"));
   assert.equal(applicationMomentum(job, { status: "approved", packet }, migrated).next.code, "profile");
@@ -310,6 +312,7 @@ test("keeps arbitrary legacy claims and history visible but unusable until expli
   assert.equal(profileReadiness(migrated).ready, true);
   packet = buildPacket(job, migrated);
   assert.equal(packet.resume.experience[0].sourceId, "old-role");
+  assert.equal(packet.resume.education.length, 0);
   assert.ok(packet.evidenceNotes.some(note => note.sourceId === "old-role"));
 });
 
@@ -330,6 +333,7 @@ test("preserves valid current confirmations and explicit rejections", () => {
   assert.equal(current.experience[0].verified, true);
   assert.equal(current.education[0].verified, true);
   assert.equal(current.skillsVerified, true);
+  assert.equal(buildPacket(seedJobs[1], current).resume.education[0].sourceId, "current-school");
 
   let rejected = hydrateProfile({ facts: [{ id: "reject-me", text: "Reject this legacy claim.", keywords: [] }], skills: [], experience: [], education: [] });
   const candidate = rejected.reviewQueue.find(item => item.provenance.sourceItemId === "reject-me");
@@ -363,21 +367,38 @@ test("repairs defective version-2 verification and is idempotent", () => {
   assert.deepEqual(hydrateProfile(once), once);
 });
 
-test("profile migration preserves unrelated workflow state exactly", () => {
+test("quarantines old packet evidence while preserving workflow progress and history", () => {
+  const trustedProfile = readyProfile();
+  trustedProfile.education = [{ id: "legacy-school", credential: "Certificate", school: "Example", year: "2025", verified: true, provenance: { type: "manual-confirmation" } }];
+  const packet = buildPacket(seedJobs[1], trustedProfile);
+  const defectiveProfile = {
+    ...trustedProfile,
+    profileVersion: 2,
+    skillsVerified: true,
+    skillConfirmations: [],
+    facts: trustedProfile.facts.map(item => ({ ...item, verified: true, provenance: { type: "legacy-profile" } })),
+    experience: trustedProfile.experience.map(item => ({ ...item, verified: true, provenance: { type: "legacy-profile" } })),
+    education: trustedProfile.education.map(item => ({ ...item, verified: true, provenance: { type: "legacy-profile" } }))
+  };
   const application = {
     status: "submitted",
     approvedFingerprint: "approval-v1-example",
+    packet,
     project: { status: "completed", artifactUrl: "https://example.com/proof", completedDeliverables: ["Brief"] },
     outreach: { draftedAt: "2026-08-01", sentAt: "2026-08-02", manualReceipt: "sent-thread", followUpAt: "2026-08-12", replyReceivedAt: "2026-08-09", replyHandledAt: "2026-08-09" },
     receipt: { date: "2026-08-03", reference: "APP-123" },
     interview: { scheduledAt: "2026-08-14T10:00", preparedAt: "2026-08-10", answers: ["1", "2", "3", "4", "5"] },
     outcome: { status: "offer", note: "Recorded outcome" }
   };
-  const savedState = { profile: { facts: [{ id: "legacy-state-fact", text: "Old state claim.", keywords: [] }], skills: [], experience: [], education: [] }, applications: { role: application }, sourceChecks: { role: { listed: true } } };
-  const migratedState = { ...savedState, profile: hydrateProfile(savedState.profile) };
-  assert.deepEqual(migratedState.applications, savedState.applications);
-  assert.deepEqual(migratedState.sourceChecks, savedState.sourceChecks);
-  assert.equal(migratedState.profile.facts[0].verified, false);
+  const migratedProfile = hydrateProfile(defectiveProfile);
+  const quarantined = quarantineUnsafePackets({ role: application }, migratedProfile).role;
+  assert.equal(quarantined.packet, null);
+  assert.deepEqual(quarantined.quarantinedPackets[0].packet, packet);
+  assert.match(quarantined.packetQuarantine.reason, /explicit confirmation/i);
+  assert.equal(quarantined.status, application.status);
+  assert.equal(quarantined.approvedFingerprint, application.approvedFingerprint);
+  for (const key of ["project", "outreach", "receipt", "interview", "outcome"]) assert.deepEqual(quarantined[key], application[key]);
+  assert.deepEqual(quarantineUnsafePackets({ role: quarantined }, migratedProfile).role, quarantined);
 });
 
 test("penalizes stale and hard-gated roles and returns only actionable top roles", () => {

@@ -848,7 +848,7 @@ export function buildPacket(job, profile = initialProfile, project = {}) {
       summary,
       skills,
       experience,
-      education: (profile.education ?? []).map(item => ({ sourceId: clean(item.id), credential: clean(item.credential), school: clean(item.school), year: clean(item.year) }))
+      education: (profile.education ?? []).filter(confirmed).map(item => ({ sourceId: clean(item.id), credential: clean(item.credential), school: clean(item.school), year: clean(item.year) }))
         .filter(item => item.sourceId && item.credential && item.school)
     },
     evidenceNotes: evidence.map(fact => ({
@@ -972,6 +972,11 @@ export function validatePacket(packet, profile) {
   if (packet.resume.name !== clean(profile?.name) || packet.resume.email !== clean(profile?.email) || packet.resume.phone !== clean(profile?.phone) || packet.resume.location !== clean(profile?.location) || packet.resume.headline !== (clean(profile?.headline) || packet.title)) throw new Error("Resume contact details changed. Rebuild the packet.");
   const savedSkills = new Set(confirmedProfileSkills(profile));
   if (packet.resume.skills.some(skill => !savedSkills.has(skill))) throw new Error("A resume skill is not in the saved profile.");
+  const education = new Map((profile?.education ?? []).filter(confirmed).map(item => [item.id, item]));
+  for (const item of packet.resume.education ?? []) {
+    const source = education.get(item.sourceId);
+    if (!source || ["credential", "school", "year"].some(key => clean(source[key]) !== item[key])) throw new Error("A resume education item no longer matches its confirmed source.");
+  }
   if (!packet.projectBrief || packet.projectBrief.status !== "planned" || packet.projectBrief.target !== `${packet.title} / ${packet.company}` || packet.projectBrief.disclaimer !== "Planned self-initiated work. Not client work and not completed evidence.") throw new Error("Project brief changed. Rebuild the packet.");
   if (!packet.projectProof || !["planned", "in-progress", "completed"].includes(packet.projectProof.status) || packet.projectProof.sourceFingerprint !== packet.sourceFingerprint) throw new Error("Project proof changed. Rebuild the packet.");
   const completedDeliverables = new Set(packet.projectProof.completedDeliverables ?? []);
@@ -984,6 +989,44 @@ export function validatePacket(packet, profile) {
   if (packet.summary !== narrative.summary || packet.resume.summary !== narrative.summary || packet.coverNote !== narrative.coverNote) throw new Error("Packet narrative changed. Rebuild it from saved evidence.");
   if (JSON.stringify(packet.outreach) !== JSON.stringify(narrative.outreach)) throw new Error("Outreach narrative changed. Rebuild it from saved evidence.");
   return true;
+}
+
+function unsupportedPacketEvidence(packet, profile) {
+  if (!packet?.resume || !Array.isArray(packet.evidenceNotes)) return null;
+  const evidence = new Map(profileEvidence(profile).map(item => [item.id, item]));
+  for (const note of packet.evidenceNotes) {
+    const source = evidence.get(note.sourceId);
+    if (!source || clean(source.text) !== clean(note.text)) return "Saved evidence is no longer backed by an explicit confirmation.";
+  }
+  const experience = new Map((profile?.experience ?? []).filter(confirmed).map(item => [item.id, item]));
+  for (const item of packet.resume.experience ?? []) {
+    const source = experience.get(item.sourceId);
+    if (!source || ["role", "company", "dates", "achievement"].some(key => clean(source[key]) !== clean(item[key]))) return "Saved work history is no longer backed by an explicit confirmation.";
+  }
+  const skills = new Set(confirmedProfileSkills(profile));
+  if ((packet.resume.skills ?? []).some(skill => !skills.has(clean(skill)))) return "Saved skills are no longer backed by explicit confirmations.";
+  const education = new Map((profile?.education ?? []).filter(confirmed).map(item => [item.id, item]));
+  for (const item of packet.resume.education ?? []) {
+    const source = education.get(item.sourceId);
+    if (!source || ["credential", "school", "year"].some(key => clean(source[key]) !== clean(item[key]))) return "Saved education is no longer backed by an explicit confirmation.";
+  }
+  return null;
+}
+
+export function quarantineUnsafePackets(applications = {}, profile = initialProfile) {
+  return Object.fromEntries(Object.entries(applications).map(([jobId, application]) => {
+    const problem = unsupportedPacketEvidence(application?.packet, profile);
+    if (!problem) return [jobId, application];
+    const fingerprint = packetFingerprint(application.packet);
+    const archives = Array.isArray(application.quarantinedPackets) ? [...application.quarantinedPackets] : [];
+    if (!archives.some(entry => entry?.fingerprint === fingerprint)) archives.push({ fingerprint, reason: problem, packet: application.packet });
+    return [jobId, {
+      ...application,
+      packet: null,
+      packetQuarantine: { reason: problem, fingerprint, profileVersion: PROFILE_VERSION },
+      quarantinedPackets: archives
+    }];
+  }));
 }
 
 export function nextProofDeliverable(application = {}) {

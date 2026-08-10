@@ -20,6 +20,7 @@ import {
   outcomeMetrics,
   packetFingerprint,
   parseCommand,
+  quarantineUnsafePackets,
   rankJob,
   reviewResumeCandidate,
   resolveCommand,
@@ -29,7 +30,7 @@ import {
   transitionApplication,
   validateArtifactUrl,
   validatePacket
-} from "./job-core.js?v=20260810-17";
+} from "./job-core.js?v=20260810-18";
 
 const STORAGE_KEY = "build-value-state-v1";
 const BACKUP_KEY = "build-value-connected-backup-v1";
@@ -60,12 +61,13 @@ function hydrateState(saved) {
         applications[jobId] = clearPacket(application);
       }
     }
+    const profile = hydrateProfile(saved.profile, fallback.profile);
     return {
       ...fallback,
       ...saved,
       stateVersion: 2,
-      profile: hydrateProfile(saved.profile, fallback.profile),
-      applications,
+      profile,
+      applications: quarantineUnsafePackets(applications, profile),
       customJobs: Array.isArray(saved.customJobs) ? saved.customJobs : [],
       feedJobs: Array.isArray(saved.feedJobs) ? saved.feedJobs : [],
       sourceChecks: saved.sourceChecks && typeof saved.sourceChecks === "object" && !Array.isArray(saved.sourceChecks) ? saved.sourceChecks : {}
@@ -95,6 +97,7 @@ let syncTimer = 0;
 const connection = { authenticated: false, revision: 0, capabilities: {}, vapidPublicKey: "", pendingServerState: null, events: [] };
 
 function saveState() {
+  state.applications = quarantineUnsafePackets(state.applications, state.profile);
   state.updatedAt = new Date().toISOString();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   if (connection.authenticated && connection.capabilities.storage) {
@@ -322,6 +325,10 @@ function packetMarkup(packet, app) {
   </div>`;
 }
 
+function packetQuarantineMarkup(application) {
+  return `<section class="sprintPreview" role="status"><p>Saved packet quarantined</p><h3>Rebuild from confirmed evidence</h3><p>${escapeHtml(application.packetQuarantine?.reason || "This saved packet no longer matches the confirmed profile.")} The original packet remains in local history, but its claims are hidden and cannot be copied, sent, approved, or reused.</p></section>`;
+}
+
 function packetText(packet) {
   const resume = packet.resume;
   return [
@@ -345,6 +352,7 @@ function actionMarkup(job, app) {
   if (job.listed === false && app.status !== "submitted") return `<span class="submittedReceipt">Official listing closed</span><a class="quietButton buttonLink" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">View source</a>`;
   if (app.status === "discovered") return `<button type="button" class="primaryCompact" data-action="shortlist">Shortlist role</button>`;
   if (app.status === "shortlisted") return `<button type="button" class="quietButton" data-action="unshortlist">Remove</button><button type="button" class="primaryCompact" data-action="draft">Build application packet</button>`;
+  if (!app.packet && app.packetQuarantine && app.status !== "submitted") return `<button type="button" class="primaryCompact" data-action="draft">Build replacement packet</button>`;
   if (app.status === "drafted") {
     const ready = app.packet?.evidenceNotes?.length && app.packet?.resume?.experience?.length && app.packet.resume.name && (app.packet.resume.email || app.packet.resume.phone);
     return `<button type="button" class="quietButton" data-action="back-shortlist">Back to shortlist</button><button type="button" class="primaryCompact" data-action="approve"${ready ? "" : " disabled title=\"Add contact details, verified facts, and work history first\""}>Approve exact packet</button>`;
@@ -386,7 +394,7 @@ function renderDetail() {
       <section><h3>Proof to build</h3>${fit.missing.length ? `<ul>${fit.missing.map(signal => `<li>${escapeHtml(signal.label)}</li>`).join("")}</ul>` : "<p>No core gaps detected. Review the official description before applying.</p>"}</section>
     </div>
     ${attention.needed ? `<aside class="detailAttention" role="status"><strong>Needs attention</strong><span>${attention.reasons.map(reason => escapeHtml(reason.message)).join(" · ")}</span></aside>` : ""}
-    ${app.packet ? packetMarkup(app.packet, app) : `<section class="sprintPreview"><p>Suggested proof sprint</p><h3>${escapeHtml(job.sprint.title)}</h3><p>${escapeHtml(job.sprint.brief)}</p><ul>${job.sprint.deliverables.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`}
+    ${app.packet ? packetMarkup(app.packet, app) : app.packetQuarantine ? packetQuarantineMarkup(app) : `<section class="sprintPreview"><p>Suggested proof sprint</p><h3>${escapeHtml(job.sprint.title)}</h3><p>${escapeHtml(job.sprint.brief)}</p><ul>${job.sprint.deliverables.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`}
     <footer class="detailActions" data-selected-job="${escapeHtml(job.id)}">${actionMarkup(job, app)}</footer>`;
 }
 
@@ -1198,7 +1206,10 @@ $("#jobDetail").addEventListener("click", async event => {
       const project = current.project?.sourceFingerprint === job.sourceFingerprint
         ? current.project
         : { status: "planned", artifactUrl: "", completedDeliverables: [], sourceFingerprint: job.sourceFingerprint };
-      return { ...transitionApplication(current, "drafted"), packet: buildPacket(job, state.profile, project), project, outreach: current.outreach ?? {} };
+      const drafted = ["drafted", "approved"].includes(current.status)
+        ? { ...current, status: "drafted", approvedFingerprint: null, updatedAt: new Date().toISOString() }
+        : transitionApplication(current, "drafted");
+      return { ...drafted, packet: buildPacket(job, state.profile, project), packetQuarantine: null, project, outreach: current.outreach ?? {} };
     });
     if (action === "approve") {
       updateApplication(jobId, current => transitionApplication(current, "approved", fingerprint, state.profile, job.sourceFingerprint));
@@ -1231,13 +1242,14 @@ $("#jobDetail").addEventListener("click", async event => {
     if (action === "reopen-project") updateApplication(jobId, current => withProject(current, job, { ...current.project, status: "in-progress", artifactUrl: "", completedAt: null }));
     if (action === "record-outreach") {
       const outreach = app.outreach ?? {};
-      const includedLink = app.portfolioPublication?.url || app.project?.artifactUrl || new URL(portfolioHref(app.packet, app.project), location.href).href;
+      const includedLink = outreach.includedLink || app.portfolioPublication?.url || app.project?.artifactUrl || (app.packet ? new URL(portfolioHref(app.packet, app.project), location.href).href : job.url);
       $("#outreachJobId").value = jobId;
       $("#outreachName").value = outreach.contactName ?? "";
       $("#outreachEmail").value = outreach.contactEmail ?? "";
-      $("#outreachSubject").value = app.packet.outreach.subject;
-      $("#outreachBody").value = app.packet.outreach.recruiter;
+      $("#outreachSubject").value = app.packet?.outreach?.subject ?? outreach.preparedSubject ?? "";
+      $("#outreachBody").value = app.packet?.outreach?.recruiter ?? outreach.preparedBody ?? "";
       $("#outreachLink").value = includedLink;
+      $("#outreachPayloadTitle").textContent = app.packet ? "Review before any send" : "Packet quarantined — tracking only";
       $("#outreachPayloadFingerprint").textContent = outreach.payloadHash ?? "Not saved";
       $("#outreachSent").value = outreach.sentAt ?? "";
       $("#outreachFollowUp").value = outreach.followUpAt ?? "";
