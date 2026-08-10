@@ -29,7 +29,7 @@ import {
   transitionApplication,
   validateArtifactUrl,
   validatePacket
-} from "./job-core.js?v=20260801-15";
+} from "./job-core.js?v=20260810-17";
 
 const STORAGE_KEY = "build-value-state-v1";
 const BACKUP_KEY = "build-value-connected-backup-v1";
@@ -76,7 +76,12 @@ function hydrateState(saved) {
 }
 
 function readState() {
-  try { return hydrateState(JSON.parse(localStorage.getItem(STORAGE_KEY))); }
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const migrated = hydrateState(saved);
+    if (JSON.stringify(saved) !== JSON.stringify(migrated)) localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+    return migrated;
+  }
   catch { return createInitialState(); }
 }
 
@@ -1358,7 +1363,7 @@ function renderResumeReview() {
   }
   container.innerHTML = queue.map(candidate => `<article class="resumeCandidate is-${escapeHtml(candidate.status)}" data-resume-candidate="${escapeHtml(candidate.id)}">
     <div><strong>${escapeHtml(candidate.label)}</strong><span>${escapeHtml(candidate.status === "review" ? "Needs review" : candidate.status)}</span></div>
-    <label for="resume-${escapeHtml(candidate.id)}">Extracted value</label>
+    <label for="resume-${escapeHtml(candidate.id)}">Claim value</label>
     <textarea id="resume-${escapeHtml(candidate.id)}" rows="${candidate.kind === "fact" || candidate.kind === "experience" ? 3 : 2}" data-resume-value${candidate.status === "review" ? "" : " disabled"}>${escapeHtml(candidate.value)}</textarea>
     <small>Source: ${escapeHtml(candidate.sourceText)}</small>
     ${candidate.status === "review" ? '<div class="resumeCandidateActions"><button type="button" class="quietButton" data-resume-action="reject">Reject</button><button type="button" class="primaryCompact" data-resume-action="confirm">Confirm exact claim</button></div>' : ""}
@@ -1370,7 +1375,7 @@ $("#extractResume").addEventListener("click", () => {
     const candidates = extractResumeCandidates($("#resumePaste").value);
     if (!candidates.length) throw new Error("No conservative candidates found. Use manual entry or the explicit work-history format.");
     const existing = new Set((state.profile.reviewQueue ?? []).map(candidate => `${candidate.kind}|${candidate.value}|${candidate.provenance?.sourceHash}`));
-    state.profile.reviewQueue = [...(state.profile.reviewQueue ?? []), ...candidates.filter(candidate => !existing.has(`${candidate.kind}|${candidate.value}|${candidate.provenance?.sourceHash}`))].slice(-80);
+    state.profile.reviewQueue = [...(state.profile.reviewQueue ?? []), ...candidates.filter(candidate => !existing.has(`${candidate.kind}|${candidate.value}|${candidate.provenance?.sourceHash}`))];
     saveState();
     renderResumeReview();
     $("#resumeMessage").textContent = `${candidates.length} candidate${candidates.length === 1 ? "" : "s"} extracted. Confirm, edit, or reject each one.`;
@@ -1395,7 +1400,7 @@ $("#resumeReview").addEventListener("click", event => {
     fillProfileForm();
     renderResumeReview();
     render();
-    toast(action === "confirm" ? "Claim confirmed with résumé provenance. Prior approvals were cleared." : "Extracted claim rejected.");
+    toast(action === "confirm" ? "Claim confirmed with review provenance. Prior approvals were cleared." : "Evidence claim rejected.");
   } catch (problem) {
     $("#resumeMessage").textContent = problem.message;
   }
@@ -1405,7 +1410,6 @@ $("#profileForm").addEventListener("submit", event => {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
   const lines = String(form.get("facts")).split("\n").map(line => line.trim()).filter(Boolean);
-  if (!lines.length) return $("#profileMessage").textContent = "Add at least one verified fact.";
   const experienceRows = String(form.get("experience")).split("\n").map(line => line.trim()).filter(Boolean).map(line => line.split("|").map(value => value.trim()));
   const educationRows = String(form.get("education")).split("\n").map(line => line.trim()).filter(Boolean).map(line => line.split("|").map(value => value.trim()));
   if (experienceRows.some(row => row.length !== 4 || row.some(value => !value))) return $("#profileMessage").textContent = "Each work-history line needs Role | Company | Dates | Achievement.";
@@ -1414,6 +1418,12 @@ $("#profileForm").addEventListener("submit", event => {
   const savedExperience = new Map(state.profile.experience.map(item => [[item.role, item.company, item.dates, item.achievement].join("|"), item]));
   const savedEducation = new Map(state.profile.education.map(item => [[item.credential, item.school, item.year].join("|"), item]));
   const confirmedAt = new Date().toISOString();
+  const skills = [...new Set(String(form.get("skills")).split(/,|\n/).map(value => value.trim()).filter(Boolean))];
+  const pendingLegacy = item => item?.verified !== true && item?.provenance?.type === "legacy-profile-review";
+  const pendingLegacySkills = new Set((state.profile.reviewQueue ?? [])
+    .filter(candidate => candidate.kind === "skill" && candidate.status !== "confirmed" && candidate.provenance?.type === "legacy-profile-review")
+    .map(candidate => candidate.value.toLowerCase()));
+  const existingSkillConfirmations = new Map((state.profile.skillConfirmations ?? []).map(receipt => [receipt.value.toLowerCase(), receipt]));
   state.profile = hydrateProfile({
     ...state.profile,
     name: String(form.get("name")).trim(),
@@ -1422,19 +1432,32 @@ $("#profileForm").addEventListener("submit", event => {
     location: String(form.get("location")).trim(),
     headline: String(form.get("headline")).trim(),
     mission: String(form.get("mission")).trim(),
-    skills: [...new Set(String(form.get("skills")).split(/,|\n/).map(value => value.trim()).filter(Boolean))],
-    skillsVerified: true,
+    skills,
+    skillConfirmations: skills.flatMap(skill => {
+      const prior = existingSkillConfirmations.get(skill.toLowerCase());
+      if (prior?.verified === true) return [prior];
+      if (pendingLegacySkills.has(skill.toLowerCase())) return [];
+      return [{ value: skill, verified: true, provenance: { type: "manual-confirmation", confirmedAt } }];
+    }),
     experience: experienceRows.map(([role, company, dates, achievement], index) => {
       const prior = savedExperience.get([role, company, dates, achievement].join("|"));
-      return prior ? { ...prior, verified: true } : { id: `experience-${Date.now()}-${index}`, role, company, dates, achievement, verified: true, provenance: { type: "manual-entry", confirmedAt } };
+      if (pendingLegacy(prior)) return prior;
+      return prior
+        ? { ...prior, verified: true, provenance: prior.verified ? prior.provenance : { type: "manual-confirmation", confirmedAt } }
+        : { id: `experience-${Date.now()}-${index}`, role, company, dates, achievement, verified: true, provenance: { type: "manual-confirmation", confirmedAt } };
     }),
     education: educationRows.map(([credential, school, year = ""], index) => {
       const prior = savedEducation.get([credential, school, year].join("|"));
-      return prior ? { ...prior, verified: true } : { id: `education-${Date.now()}-${index}`, credential, school, year, verified: true, provenance: { type: "manual-entry", confirmedAt } };
+      return prior
+        ? { ...prior, verified: true, provenance: prior.verified ? prior.provenance : { type: "manual-confirmation", confirmedAt } }
+        : { id: `education-${Date.now()}-${index}`, credential, school, year, verified: true, provenance: { type: "manual-confirmation", confirmedAt } };
     }),
     facts: lines.map((text, index) => {
       const prior = existing.get(text);
-      return prior ? { ...prior, verified: true, provenance: prior.verified ? prior.provenance : { type: "manual-confirmation", confirmedAt } } : { id: `fact-custom-${Date.now()}-${index}`, text, keywords: [], verified: true, provenance: { type: "manual-entry", confirmedAt } };
+      if (pendingLegacy(prior)) return prior;
+      return prior
+        ? { ...prior, verified: true, provenance: prior.verified ? prior.provenance : { type: "manual-confirmation", confirmedAt } }
+        : { id: `fact-custom-${Date.now()}-${index}`, text, keywords: [], verified: true, provenance: { type: "manual-confirmation", confirmedAt } };
     })
   });
   for (const [jobId, app] of Object.entries(state.applications)) {

@@ -1,8 +1,14 @@
 const VERIFIED_AT = "2026-07-30T16:00:00-04:00";
 
-export const PROFILE_VERSION = 2;
+export const PROFILE_VERSION = 3;
 
-const confirmed = item => Boolean(item) && item.verified !== false && item.status !== "rejected";
+const STARTER_FACT_IDS = new Set(["fact-higgsfield", "fact-fl-studio", "fact-work-style", "fact-eligibility"]);
+const confirmationProvenance = provenance => Boolean(provenance) && (
+  provenance.type === "manual-confirmation"
+  || (provenance.type === "resume-text" && Boolean(provenance.confirmedAt))
+  || (provenance.type === "truth-workflow-confirmation" && Boolean(provenance.confirmedAt))
+);
+const confirmed = item => Boolean(item) && item.verified === true && item.status !== "rejected" && confirmationProvenance(item.provenance);
 
 export const initialProfile = {
   profileVersion: PROFILE_VERSION,
@@ -46,6 +52,7 @@ export const initialProfile = {
       provenance: { type: "starter-suggestion" }
     }
   ],
+  skillConfirmations: [],
   reviewQueue: []
 };
 
@@ -279,39 +286,126 @@ const clean = value => String(value ?? "").trim();
 const lower = value => clean(value).toLowerCase();
 
 export function hydrateProfile(saved, fallback = initialProfile) {
-  const source = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-  const legacy = Number(source.profileVersion || 0) < PROFILE_VERSION;
-  const facts = (Array.isArray(source.facts) ? source.facts : fallback.facts).map((fact, index) => ({
-    id: clean(fact?.id) || `fact-migrated-${index}`,
-    text: clean(fact?.text),
-    keywords: Array.isArray(fact?.keywords) ? fact.keywords.map(clean).filter(Boolean) : [],
-    verified: typeof fact?.verified === "boolean" ? fact.verified : legacy,
-    provenance: fact?.provenance && typeof fact.provenance === "object"
-      ? fact.provenance
-      : { type: legacy ? "legacy-profile" : "manual-entry" }
-  })).filter(fact => fact.text);
-  const normalizeHistory = (items, kind) => (Array.isArray(items) ? items : []).map((item, index) => ({
-    ...item,
-    id: clean(item?.id) || `${kind}-migrated-${index}`,
-    verified: typeof item?.verified === "boolean" ? item.verified : legacy,
-    provenance: item?.provenance && typeof item.provenance === "object"
-      ? item.provenance
-      : { type: legacy ? "legacy-profile" : "manual-entry" }
-  }));
-  const reviewQueue = (Array.isArray(source.reviewQueue) ? source.reviewQueue : []).filter(candidate =>
+  const validSaved = saved && typeof saved === "object" && !Array.isArray(saved) && Object.keys(saved).length;
+  const source = validSaved ? saved : fallback;
+  const sourceVersion = Number(source.profileVersion || 0);
+  const legacy = sourceVersion < PROFILE_VERSION;
+  const rawQueue = (Array.isArray(source.reviewQueue) ? source.reviewQueue : []).filter(candidate =>
     candidate && typeof candidate === "object" && ["review", "confirmed", "rejected"].includes(candidate.status)
-  ).slice(0, 80);
+  );
+  const candidateKey = candidate => {
+    const sourceItemId = clean(candidate.provenance?.sourceItemId);
+    if (sourceItemId) return `${candidate.kind}|source:${sourceItemId}`;
+    return `${candidate.kind}|value:${lower(candidate.value)}|origin:${clean(candidate.provenance?.sourceHash || candidate.sourceText)}`;
+  };
+  const reviewQueueByKey = new Map();
+  for (const candidate of rawQueue) {
+    const key = candidateKey(candidate);
+    const existing = reviewQueueByKey.get(key);
+    if (!existing || (existing.status === "review" && candidate.status !== "review")) reviewQueueByKey.set(key, structuredClone(candidate));
+  }
+  const queueReceipt = (kind, sourceItemId, value) => [...reviewQueueByKey.values()].find(candidate =>
+    candidate.kind === kind
+    && candidate.status === "confirmed"
+    && Boolean(candidate.reviewedAt || candidate.provenance?.confirmedAt)
+    && (clean(candidate.provenance?.sourceItemId) === sourceItemId || lower(candidate.value) === lower(value))
+  );
+  const legacyProvenance = provenance => {
+    const prior = provenance && typeof provenance === "object" ? structuredClone(provenance) : {};
+    if (prior.type === "legacy-profile-review") return prior;
+    return { ...prior, type: "legacy-profile-review", previousType: clean(prior.type) || "unversioned-profile" };
+  };
+  const confirmedProvenance = (item, kind, id, value) => {
+    if (item?.verified !== true) return null;
+    if (confirmationProvenance(item.provenance)) return structuredClone(item.provenance);
+    const receipt = queueReceipt(kind, id, value);
+    if (!receipt) return null;
+    return { type: "manual-confirmation", confirmedAt: receipt.reviewedAt || receipt.provenance.confirmedAt, reviewCandidateId: receipt.id };
+  };
+  const addLegacyCandidate = (kind, label, id, value) => {
+    const candidate = {
+      id: `legacy-${kind}-${hashString(`${id}|${value}`)}`,
+      kind,
+      label,
+      value,
+      sourceText: "Saved in a previous Build Value profile.",
+      status: "review",
+      provenance: { type: "legacy-profile-review", sourceItemId: id }
+    };
+    const key = candidateKey(candidate);
+    if (!reviewQueueByKey.has(key)) reviewQueueByKey.set(key, candidate);
+  };
+  const facts = (Array.isArray(source.facts) ? source.facts : fallback.facts).map((fact, index) => {
+    const id = clean(fact?.id) || `fact-migrated-${hashString(`${clean(fact?.text)}|${index}`)}`;
+    const text = clean(fact?.text);
+    const receiptProvenance = confirmedProvenance(fact, "fact", id, text);
+    const verified = Boolean(receiptProvenance) && fact?.verified !== false;
+    const needsLegacyReview = !verified && (legacy || STARTER_FACT_IDS.has(id) || ["legacy-profile", "legacy-profile-review"].includes(fact?.provenance?.type));
+    const normalized = {
+      ...fact,
+      id,
+      text,
+      keywords: Array.isArray(fact?.keywords) ? fact.keywords.map(clean).filter(Boolean) : [],
+      verified,
+      provenance: verified ? receiptProvenance : needsLegacyReview ? legacyProvenance(fact?.provenance) : fact?.provenance && typeof fact.provenance === "object" ? structuredClone(fact.provenance) : { type: "unreviewed-profile" }
+    };
+    if (text && needsLegacyReview) addLegacyCandidate("fact", "Saved profile claim", id, text);
+    return normalized;
+  }).filter(fact => fact.text);
+  const normalizeHistory = (items, kind) => (Array.isArray(items) ? items : []).map((item, index) => {
+    const id = clean(item?.id) || `${kind}-migrated-${hashString(`${JSON.stringify(item)}|${index}`)}`;
+    const value = kind === "experience"
+      ? [item?.role, item?.company, item?.dates, item?.achievement].map(clean).join(" | ")
+      : [item?.credential, item?.school, item?.year].map(clean).filter(Boolean).join(" | ");
+    const receiptProvenance = confirmedProvenance(item, kind, id, value);
+    const verified = Boolean(receiptProvenance) && item?.verified !== false;
+    const needsLegacyReview = !verified && (legacy || ["legacy-profile", "legacy-profile-review"].includes(item?.provenance?.type));
+    const normalized = {
+      ...item,
+      id,
+      verified,
+      provenance: verified ? receiptProvenance : needsLegacyReview ? legacyProvenance(item?.provenance) : item?.provenance && typeof item.provenance === "object" ? structuredClone(item.provenance) : { type: "unreviewed-profile" }
+    };
+    if (kind === "experience" && value && needsLegacyReview) addLegacyCandidate("experience", "Saved work-history achievement", id, value);
+    return normalized;
+  });
+  const skills = (Array.isArray(source.skills) ? source.skills : fallback.skills).map(clean).filter(Boolean);
+  const skillConfirmations = (Array.isArray(source.skillConfirmations) ? source.skillConfirmations : [])
+    .filter(receipt => receipt && clean(receipt.value))
+    .map(receipt => ({ ...structuredClone(receipt), value: clean(receipt.value) }));
+  for (const candidate of reviewQueueByKey.values()) {
+    if (candidate.kind !== "skill" || candidate.status !== "confirmed" || !Boolean(candidate.reviewedAt || candidate.provenance?.confirmedAt)) continue;
+    const value = clean(candidate.value);
+    if (!skillConfirmations.some(receipt => lower(receipt.value) === lower(value) && confirmed(receipt))) {
+      skillConfirmations.push({ value, verified: true, provenance: candidate.provenance?.type === "resume-text"
+        ? { ...candidate.provenance, confirmedAt: candidate.provenance.confirmedAt || candidate.reviewedAt }
+        : { type: "manual-confirmation", confirmedAt: candidate.reviewedAt || candidate.provenance.confirmedAt, reviewCandidateId: candidate.id } });
+    }
+  }
+  const confirmedSkillSet = new Set(skillConfirmations.filter(confirmed).map(receipt => lower(receipt.value)));
+  if (legacy) {
+    for (const skill of skills) if (!confirmedSkillSet.has(lower(skill))) addLegacyCandidate("skill", "Saved skill", `skill-${hashString(lower(skill))}`, skill);
+  }
+  const experience = normalizeHistory(source.experience, "experience");
+  const education = normalizeHistory(source.education, "education");
+  const reviewQueue = [...reviewQueueByKey.values()];
   return {
     ...structuredClone(fallback),
     ...source,
     profileVersion: PROFILE_VERSION,
-    skills: Array.isArray(source.skills) ? source.skills.map(clean).filter(Boolean) : structuredClone(fallback.skills),
-    skillsVerified: typeof source.skillsVerified === "boolean" ? source.skillsVerified : legacy,
-    experience: normalizeHistory(source.experience, "experience"),
-    education: normalizeHistory(source.education, "education"),
+    skills,
+    skillsVerified: Boolean(skills.length) && skills.every(skill => confirmedSkillSet.has(lower(skill))),
+    skillConfirmations,
+    experience,
+    education,
     facts,
     reviewQueue
   };
+}
+
+function confirmedProfileSkills(profile = initialProfile) {
+  const receipts = new Set((profile.skillConfirmations ?? []).filter(confirmed).map(receipt => lower(receipt.value)));
+  return [...new Set((profile.skills ?? []).map(clean).filter(skill => receipts.has(lower(skill))))];
 }
 
 export function confirmedProfileFacts(profile = initialProfile) {
@@ -371,16 +465,20 @@ export function reviewResumeCandidate(profile, candidateId, action, editedValue)
   if (!["confirm", "reject"].includes(action)) throw new Error("Choose confirm or reject.");
   const current = hydrateProfile(profile);
   const index = current.reviewQueue.findIndex(candidate => candidate.id === candidateId);
-  if (index < 0) throw new Error("Résumé candidate not found.");
+  if (index < 0) throw new Error("Review candidate not found.");
   const candidate = current.reviewQueue[index];
-  if (candidate.status !== "review") throw new Error("That résumé candidate was already reviewed.");
+  if (candidate.status !== "review") throw new Error("That evidence candidate was already reviewed.");
   if (action === "reject") {
     current.reviewQueue[index] = { ...candidate, status: "rejected", reviewedAt: new Date().toISOString() };
-    return current;
+    return hydrateProfile(current);
   }
   const value = clean(editedValue ?? candidate.value);
-  if (!value) throw new Error("Confirmed résumé evidence cannot be empty.");
-  const provenance = { ...candidate.provenance, confirmedAt: new Date().toISOString(), sourceText: candidate.sourceText };
+  if (!value) throw new Error("Confirmed evidence cannot be empty.");
+  const confirmedAt = new Date().toISOString();
+  const provenance = candidate.provenance?.type === "resume-text"
+    ? { ...candidate.provenance, confirmedAt, sourceText: candidate.sourceText }
+    : { type: "manual-confirmation", confirmedAt, reviewCandidateId: candidate.id, sourceText: candidate.sourceText };
+  const sourceItemId = clean(candidate.provenance?.sourceItemId);
   if (candidate.kind === "contact.email") {
     if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value)) throw new Error("Enter a valid email before confirming.");
     current.email = value;
@@ -390,17 +488,26 @@ export function reviewResumeCandidate(profile, candidateId, action, editedValue)
   } else if (candidate.kind === "experience") {
     const [role, company, dates, achievement, ...extra] = value.split("|").map(clean);
     if (extra.length || ![role, company, dates, achievement].every(Boolean)) throw new Error("Use Role | Company | Dates | Achievement.");
-    current.experience.push({ id: `experience-${hashString(value)}`, role, company, dates, achievement, verified: true, provenance });
+    const item = { id: sourceItemId || `experience-${hashString(value)}`, role, company, dates, achievement, verified: true, provenance };
+    const sourceIndex = current.experience.findIndex(entry => entry.id === sourceItemId);
+    if (sourceIndex >= 0) current.experience[sourceIndex] = { ...current.experience[sourceIndex], ...item };
+    else current.experience.push(item);
   } else if (candidate.kind === "skill") {
     if (value.length > 120 || /[\r\n]/.test(value)) throw new Error("Keep a confirmed skill to one short line.");
-    current.skills = [...new Set([...(current.skills ?? []), value])];
-    current.skillsVerified = true;
+    const sourceValue = clean(candidate.value);
+    current.skills = [...new Set([...(current.skills ?? []).map(skill => lower(skill) === lower(sourceValue) ? value : skill), value])];
+    current.skillConfirmations = [
+      ...(current.skillConfirmations ?? []).filter(receipt => lower(receipt.value) !== lower(value) && lower(receipt.value) !== lower(sourceValue)),
+      { value, verified: true, provenance }
+    ];
   } else if (candidate.kind === "fact") {
     if (value.length > 500 || /[\r\n]/.test(value)) throw new Error("Keep a confirmed evidence statement to one line.");
-    current.facts.push({ id: `fact-resume-${hashString(value)}`, text: value, keywords: [], verified: true, provenance });
+    const sourceIndex = current.facts.findIndex(entry => entry.id === sourceItemId);
+    if (sourceIndex >= 0) current.facts[sourceIndex] = { ...current.facts[sourceIndex], text: value, verified: true, provenance };
+    else current.facts.push({ id: `fact-resume-${hashString(value)}`, text: value, keywords: [], verified: true, provenance });
   } else throw new Error("Unsupported résumé candidate.");
-  current.reviewQueue[index] = { ...candidate, value, status: "confirmed", reviewedAt: provenance.confirmedAt };
-  return current;
+  current.reviewQueue[index] = { ...candidate, value, status: "confirmed", reviewedAt: confirmedAt, provenance: { ...candidate.provenance, confirmedAt } };
+  return hydrateProfile(current);
 }
 
 const signalCatalog = [
@@ -516,7 +623,7 @@ export function listingFreshness(job, now = new Date(), maxAgeDays = 7) {
 
 function profileEvidence(profile) {
   const facts = confirmedProfileFacts(profile);
-  const skills = (profile.skillsVerified === false ? [] : profile.skills ?? []).map(skill => ({
+  const skills = confirmedProfileSkills(profile).map(skill => ({
     id: `skill-${hashString(clean(skill))}`,
     text: clean(skill),
     keywords: [clean(skill)],
@@ -713,7 +820,7 @@ export function buildPacket(job, profile = initialProfile, project = {}) {
     achievement: clean(item.achievement)
   })).filter(item => item.sourceId && item.role && item.company && item.dates && item.achievement)
     .sort((a, b) => relevance(b.achievement) - relevance(a.achievement));
-  const skills = [...new Set((profile.skillsVerified === false ? [] : profile.skills ?? []).map(clean).filter(Boolean))]
+  const skills = confirmedProfileSkills(profile)
     .sort((a, b) => relevance(b) - relevance(a));
   const projectBrief = buildProjectBrief(normalized, fit.missing);
   const projectStatus = ["planned", "in-progress", "completed"].includes(project.status) ? project.status : "planned";
@@ -863,7 +970,7 @@ export function validatePacket(packet, profile) {
     if (!source || ["role", "company", "dates", "achievement"].some(key => clean(source[key]) !== item[key])) throw new Error("A resume achievement no longer matches its work-history source.");
   }
   if (packet.resume.name !== clean(profile?.name) || packet.resume.email !== clean(profile?.email) || packet.resume.phone !== clean(profile?.phone) || packet.resume.location !== clean(profile?.location) || packet.resume.headline !== (clean(profile?.headline) || packet.title)) throw new Error("Resume contact details changed. Rebuild the packet.");
-  const savedSkills = new Set((profile?.skillsVerified === false ? [] : profile?.skills ?? []).map(clean));
+  const savedSkills = new Set(confirmedProfileSkills(profile));
   if (packet.resume.skills.some(skill => !savedSkills.has(skill))) throw new Error("A resume skill is not in the saved profile.");
   if (!packet.projectBrief || packet.projectBrief.status !== "planned" || packet.projectBrief.target !== `${packet.title} / ${packet.company}` || packet.projectBrief.disclaimer !== "Planned self-initiated work. Not client work and not completed evidence.") throw new Error("Project brief changed. Rebuild the packet.");
   if (!packet.projectProof || !["planned", "in-progress", "completed"].includes(packet.projectProof.status) || packet.projectProof.sourceFingerprint !== packet.sourceFingerprint) throw new Error("Project proof changed. Rebuild the packet.");
@@ -976,7 +1083,7 @@ export function applicationAttention(job, application, profile, now = new Date()
   if (application.packet && application.packet.sourceFingerprint !== job.sourceFingerprint) add("source-changed", "Official listing changed; rebuild the packet.");
   if (application.project?.sourceFingerprint && application.project.sourceFingerprint !== job.sourceFingerprint) add("project-stale", "The project plan predates a listing change.");
   if (application.packet && application.outreach?.packetFingerprint && application.outreach.packetFingerprint !== packetFingerprint(application.packet)) add("outreach-stale", "Outreach predates the current packet.");
-  if (application.status === "drafted") {
+  if (["drafted", "approved"].includes(application.status)) {
     try { validatePacket(application.packet, profile); }
     catch (problem) { add("packet-blocked", problem.message); }
   }

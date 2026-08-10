@@ -21,6 +21,7 @@ import {
   normalizeJob,
   packetFingerprint,
   outcomeMetrics,
+  PROFILE_VERSION,
   profileReadiness,
   proofTheme,
   rankJob,
@@ -35,6 +36,7 @@ import {
 const confirmedSeedProfile = () => {
   const profile = structuredClone(initialProfile);
   profile.skillsVerified = true;
+  profile.skillConfirmations = profile.skills.map(value => ({ value, verified: true, provenance: { type: "manual-confirmation" } }));
   profile.facts = profile.facts.map(fact => ({ ...fact, verified: true, provenance: { type: "manual-confirmation" } }));
   return profile;
 };
@@ -49,7 +51,7 @@ const readyProfile = () => {
     dates: "2025-Present",
     achievement: "Built creative AI workflows using Higgsfield and FL Studio.",
     verified: true,
-    provenance: { type: "manual-entry" }
+    provenance: { type: "manual-confirmation" }
   }];
   return profile;
 };
@@ -243,10 +245,139 @@ test("onboards a truthful profile through conservative résumé review and migra
   const experienceBackedPacket = buildPacket({ ...seedJobs[1], signals: [{ label: "AI visual workflow", keywords: ["ai visual"] }] }, profile);
   assert.ok(experienceBackedPacket.evidenceNotes.some(note => note.sourceId === profile.experience[0].id));
 
-  const legacy = hydrateProfile({ facts: [{ id: "legacy", text: "A previously saved claim.", keywords: [] }], experience: [], education: [], skills: [] });
-  assert.equal(legacy.profileVersion, 2);
-  assert.equal(legacy.facts[0].verified, true);
-  assert.equal(legacy.facts[0].provenance.type, "legacy-profile");
+  const rejectedAgain = hydrateProfile(profile);
+  assert.equal(rejectedAgain.reviewQueue.find(candidate => candidate.id === fact.id).status, "rejected");
+  assert.equal(rejectedAgain.experience[0].verified, true);
+  assert.equal(rejectedAgain.experience[0].provenance.type, "resume-text");
+  assert.ok(rejectedAgain.experience[0].provenance.confirmedAt);
+});
+
+test("migrates the exact previous starter profile to version 3 without trusting seeded claims", () => {
+  const oldStarter = {
+    name: initialProfile.name,
+    email: "",
+    phone: "",
+    location: initialProfile.location,
+    headline: initialProfile.headline,
+    mission: initialProfile.mission,
+    skills: [...initialProfile.skills],
+    experience: [],
+    education: [],
+    facts: initialProfile.facts.map(({ verified, provenance, ...fact }) => structuredClone(fact))
+  };
+  const migrated = hydrateProfile(oldStarter);
+  assert.equal(PROFILE_VERSION, 3);
+  assert.equal(migrated.profileVersion, 3);
+  assert.deepEqual(migrated.facts.map(fact => fact.id), oldStarter.facts.map(fact => fact.id));
+  assert.ok(migrated.facts.every(fact => fact.verified === false && fact.provenance.type === "legacy-profile-review"));
+  assert.deepEqual(migrated.skills, oldStarter.skills);
+  assert.equal(migrated.skillsVerified, false);
+  assert.equal(migrated.reviewQueue.filter(candidate => candidate.kind === "fact" && candidate.status === "review").length, 4);
+  assert.equal(migrated.reviewQueue.filter(candidate => candidate.kind === "skill" && candidate.status === "review").length, 3);
+});
+
+test("keeps arbitrary legacy claims and history visible but unusable until explicit review", () => {
+  const oldProfile = {
+    email: "george@example.com",
+    skills: ["Legacy Skill"],
+    facts: [{ id: "old-claim", text: "I led an unreviewed legacy launch.", keywords: ["legacy launch"] }],
+    experience: [{ id: "old-role", role: "Producer", company: "Independent", dates: "2024", achievement: "Built an AI visual production workflow." }],
+    education: [{ id: "old-school", credential: "Certificate", school: "Example School", year: "2023" }]
+  };
+  let migrated = hydrateProfile(oldProfile);
+  assert.equal(migrated.facts[0].text, oldProfile.facts[0].text);
+  assert.equal(migrated.facts[0].verified, false);
+  assert.equal(migrated.experience[0].verified, false);
+  assert.equal(migrated.education[0].verified, false);
+  assert.equal(profileReadiness(migrated).ready, false);
+
+  const job = { ...seedJobs[1], signals: [{ label: "AI visual production workflow", keywords: ["ai visual production workflow"] }] };
+  assert.equal(scoreJob(job, migrated).matchedCount, 0);
+  let packet = buildPacket(job, migrated);
+  assert.equal(packet.evidenceNotes.length, 0);
+  assert.equal(packet.resume.experience.length, 0);
+  assert.equal(packet.resume.skills.length, 0);
+  assert.throws(() => transitionApplication({ status: "drafted", packet }, "approved", packetFingerprint(packet), migrated, packet.sourceFingerprint), /verified profile evidence|work-history/i);
+  assert.ok(applicationAttention(job, { status: "approved", packet }, migrated).reasons.some(reason => reason.code === "packet-blocked"));
+  assert.equal(applicationMomentum(job, { status: "approved", packet }, migrated).next.code, "profile");
+
+  const historyCandidate = migrated.reviewQueue.find(candidate => candidate.kind === "experience" && candidate.provenance.sourceItemId === "old-role");
+  migrated = reviewResumeCandidate(migrated, historyCandidate.id, "confirm", historyCandidate.value);
+  assert.equal(migrated.experience.length, 1);
+  assert.equal(migrated.experience[0].verified, true);
+  assert.equal(migrated.experience[0].provenance.type, "manual-confirmation");
+  assert.ok(migrated.experience[0].provenance.confirmedAt);
+  assert.equal(profileReadiness(migrated).ready, true);
+  packet = buildPacket(job, migrated);
+  assert.equal(packet.resume.experience[0].sourceId, "old-role");
+  assert.ok(packet.evidenceNotes.some(note => note.sourceId === "old-role"));
+});
+
+test("preserves valid current confirmations and explicit rejections", () => {
+  const current = hydrateProfile({
+    profileVersion: 3,
+    skills: ["Higgsfield"],
+    skillConfirmations: [{ value: "Higgsfield", verified: true, provenance: { type: "manual-confirmation", confirmedAt: "2026-08-09T12:00:00Z" } }],
+    facts: [
+      { id: "manual", text: "Explicit manual confirmation.", keywords: [], verified: true, provenance: { type: "manual-confirmation" } },
+      { id: "resume", text: "Confirmed résumé evidence.", keywords: [], verified: true, provenance: { type: "resume-text", confirmedAt: "2026-08-09T12:00:00Z" } },
+      { id: "explicit-false", text: "Explicitly unverified.", keywords: [], verified: false, provenance: { type: "manual-confirmation" } }
+    ],
+    experience: [{ id: "current-role", role: "Producer", company: "Independent", dates: "2025", achievement: "Confirmed work.", verified: true, provenance: { type: "manual-confirmation", confirmedAt: "2026-08-09T12:00:00Z" } }],
+    education: [{ id: "current-school", credential: "Certificate", school: "Example", year: "2024", verified: true, provenance: { type: "resume-text", confirmedAt: "2026-08-09T12:00:00Z" } }]
+  });
+  assert.deepEqual(current.facts.map(fact => fact.verified), [true, true, false]);
+  assert.equal(current.experience[0].verified, true);
+  assert.equal(current.education[0].verified, true);
+  assert.equal(current.skillsVerified, true);
+
+  let rejected = hydrateProfile({ facts: [{ id: "reject-me", text: "Reject this legacy claim.", keywords: [] }], skills: [], experience: [], education: [] });
+  const candidate = rejected.reviewQueue.find(item => item.provenance.sourceItemId === "reject-me");
+  rejected = reviewResumeCandidate(rejected, candidate.id, "reject");
+  const migratedAgain = hydrateProfile(rejected);
+  assert.equal(migratedAgain.facts[0].verified, false);
+  assert.equal(migratedAgain.reviewQueue.find(item => item.id === candidate.id).status, "rejected");
+  assert.equal(migratedAgain.reviewQueue.filter(item => item.provenance.sourceItemId === "reject-me").length, 1);
+});
+
+test("repairs defective version-2 verification and is idempotent", () => {
+  const defectiveV2 = {
+    profileVersion: 2,
+    email: "legacy@example.com",
+    skills: ["Higgsfield", "FL Studio"],
+    skillsVerified: true,
+    facts: [{ id: "v2-fact", text: "Defectively trusted fact.", keywords: ["trusted"], verified: true, provenance: { type: "legacy-profile" } }],
+    experience: [{ id: "v2-role", role: "Producer", company: "Legacy", dates: "2024", achievement: "Defectively trusted achievement.", verified: true, provenance: { type: "legacy-profile" } }],
+    education: [{ id: "v2-school", credential: "Degree", school: "Legacy", year: "2020", verified: true, provenance: { type: "legacy-profile" } }],
+    reviewQueue: []
+  };
+  const once = hydrateProfile(defectiveV2);
+  assert.equal(once.profileVersion, 3);
+  assert.equal(once.facts[0].verified, false);
+  assert.equal(once.experience[0].verified, false);
+  assert.equal(once.education[0].verified, false);
+  assert.equal(once.skillsVerified, false);
+  assert.ok(once.reviewQueue.some(candidate => candidate.provenance.sourceItemId === "v2-fact"));
+  assert.ok(once.reviewQueue.some(candidate => candidate.provenance.sourceItemId === "v2-role"));
+  assert.equal(once.reviewQueue.filter(candidate => candidate.kind === "skill").length, 2);
+  assert.deepEqual(hydrateProfile(once), once);
+});
+
+test("profile migration preserves unrelated workflow state exactly", () => {
+  const application = {
+    status: "submitted",
+    approvedFingerprint: "approval-v1-example",
+    project: { status: "completed", artifactUrl: "https://example.com/proof", completedDeliverables: ["Brief"] },
+    outreach: { draftedAt: "2026-08-01", sentAt: "2026-08-02", manualReceipt: "sent-thread", followUpAt: "2026-08-12", replyReceivedAt: "2026-08-09", replyHandledAt: "2026-08-09" },
+    receipt: { date: "2026-08-03", reference: "APP-123" },
+    interview: { scheduledAt: "2026-08-14T10:00", preparedAt: "2026-08-10", answers: ["1", "2", "3", "4", "5"] },
+    outcome: { status: "offer", note: "Recorded outcome" }
+  };
+  const savedState = { profile: { facts: [{ id: "legacy-state-fact", text: "Old state claim.", keywords: [] }], skills: [], experience: [], education: [] }, applications: { role: application }, sourceChecks: { role: { listed: true } } };
+  const migratedState = { ...savedState, profile: hydrateProfile(savedState.profile) };
+  assert.deepEqual(migratedState.applications, savedState.applications);
+  assert.deepEqual(migratedState.sourceChecks, savedState.sourceChecks);
+  assert.equal(migratedState.profile.facts[0].verified, false);
 });
 
 test("penalizes stale and hard-gated roles and returns only actionable top roles", () => {

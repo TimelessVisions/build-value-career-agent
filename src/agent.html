@@ -11,7 +11,7 @@
     <link rel="manifest" href="manifest.webmanifest">
     <title>Command Center - Build Value</title>
     <link rel="stylesheet" href="agent-styles.css?v=20260801-16">
-    <link rel="modulepreload" href="job-agent.js?v=20260801-16">
+    <link rel="modulepreload" href="job-agent.js?v=20260810-17">
   </head>
   <body class="agentPage">
     <a class="skipLink" href="#workspace">Skip to workspace</a>
@@ -196,8 +196,8 @@
       <form method="dialog" id="profileForm">
         <header><div><p>Truth source</p><h2>Profile facts</h2></div><button type="button" class="dialogClose" data-close aria-label="Close profile facts">Close</button></header>
         <section class="resumeImport" aria-labelledby="resumeImportTitle">
-          <h3 id="resumeImportTitle">Paste résumé text for review</h3>
-          <p>Build Value extracts only explicit text. Nothing becomes verified until you confirm it.</p>
+          <h3 id="resumeImportTitle">Evidence review</h3>
+          <p>Review migrated profile claims or paste résumé text. Nothing becomes verified until you confirm it.</p>
           <label for="resumePaste">Résumé text</label>
           <textarea id="resumePaste" rows="7" placeholder="Paste résumé text, or use Role | Company | Dates | Achievement for precise work-history extraction."></textarea>
           <button type="button" class="quietButton" id="extractResume">Extract review candidates</button>
@@ -223,9 +223,9 @@
         <p class="fieldHelp" id="experienceHelp">Use exactly: Role | Company | Dates | Achievement. At least one real work-history achievement is required before approval.</p>
         <label for="profileEducation">Education, one item per line</label>
         <textarea id="profileEducation" name="education" rows="3" placeholder="Credential | School | Year"></textarea>
-        <label for="profileFacts">Verified facts, one per line</label>
-        <textarea id="profileFacts" name="facts" rows="8" required aria-describedby="factsHelp"></textarea>
-        <p class="fieldHelp" id="factsHelp">Paste defensible achievements with tools, dates, and impact where known. Editing facts clears approval. Data stays in this browser.</p>
+        <label for="profileFacts">Profile claims, one per line</label>
+        <textarea id="profileFacts" name="facts" rows="8" aria-describedby="factsHelp"></textarea>
+        <p class="fieldHelp" id="factsHelp">Only explicitly confirmed claims can become packet evidence. Editing confirmed facts clears approval. Data stays in this browser.</p>
         <p class="formMessage" id="profileMessage" role="alert"></p>
         <footer><button type="button" class="quietButton" data-close>Cancel</button><button type="submit" class="primaryCompact">Save facts</button></footer>
       </form>
@@ -321,6 +321,6 @@
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite" aria-hidden="true"></div>
-    <script src="command-loader.js?v=20260801-16" defer></script>
+    <script src="command-loader.js?v=20260810-17" defer></script>
   </body>
 </html>
